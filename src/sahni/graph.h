@@ -127,6 +127,28 @@ class graph
          return ok;
       }
 
+      bool cycle()
+      {// Return true iff this undirected graph contains a cycle.
+       // DFS with a parent pointer: a visited neighbour that is not the
+       // parent of the current vertex closes a cycle.  All components are
+       // examined.  Time O(n + e), extra space O(n) (visited + recursion).
+         if (directed())
+            throw undefinedMethod
+            ("graph::cycle() not defined for directed graphs");
+         int n = numberOfVertices();
+         if (n <= 0)
+            return false;
+         bool* visited = new bool[n + 1];
+         for (int i = 0; i <= n; ++i)
+            visited[i] = false;
+         bool found = false;
+         for (int s = 1; s <= n && !found; ++s)
+            if (!visited[s])
+               found = rCycle(s, 0, visited);
+         delete [] visited;
+         return found;
+      }
+
       int labelComponents(int c[])
       {// Label the components of an undirected graph. 
        // Return the number of components.
@@ -411,6 +433,33 @@ class graph
       static int destination;
       static int* bin;   // pointer to first node in bin
       static binNode* node;
+
+      bool rCycle(int u, int parent, bool visited[])
+      {// Recursive DFS helper for cycle(): u is current vertex,
+       // parent is the vertex we came from (0 for a DFS root).
+         visited[u] = true;
+         vertexIterator<T>* iu = iterator(u);
+         int v;
+         bool found = false;
+         while ((v = iu->next()) != 0)
+         {
+            if (!visited[v])
+            {
+               if (rCycle(v, u, visited))
+               {
+                  found = true;
+                  break;
+               }
+            }
+            else if (v != parent)
+            {
+               found = true;
+               break;
+            }
+         }
+         delete iu;
+         return found;
+      }
 
       void rDfs(int v)
       {// Recursive dfs method.

@@ -1,0 +1,224 @@
+// test_logistics.cpp
+// Unit tests for src/logistics.h (build graph from points, TSP DP / brute / NN+2opt, CVRP).
+// Build:
+//   g++ -std=c++11 -I src -I src/sahni tests/test_logistics.cpp -o build/test_logistics.exe
+
+#include <iostream>
+#include <vector>
+#include <cmath>
+#include "logistics.h"
+
+using namespace std;
+
+static int checks = 0, failures = 0;
+#define CHECK(cond) \
+    do { ++checks; if (!(cond)) { ++failures; \
+        cout << "FAIL line " << __LINE__ << ": " #cond << endl; } } while (0)
+
+static bool closeTo(double a, double b) { return fabs(a - b) < 1e-9; }
+
+static bool validTour(const vector<int>& tour, int n)
+{
+    if ((int)tour.size() != n + 1) return false;
+    if (tour.front() != 1 || tour.back() != 1) return false;
+    vector<int> seen(n + 1, 0);
+    for (size_t i = 1; i + 1 < tour.size(); ++i)
+    {
+        int v = tour[i];
+        if (v < 2 || v > n || seen[v]) return false;
+        seen[v] = 1;
+    }
+    for (int v = 2; v <= n; ++v)
+        if (!seen[v]) return false;
+    return true;
+}
+
+static vector<Point> makeRandomPoints(int n, unsigned seed)
+{
+    srand(seed);
+    vector<Point> pts(n);
+    for (int i = 0; i < n; ++i)
+    {
+        Point p;
+        p.x = (rand() % 1000) / 10.0;
+        p.y = (rand() % 1000) / 10.0;
+        pts[i] = p;
+    }
+    return pts;
+}
+
+int main()
+{
+    // ---------- build graph from points ----------
+    vector<Point> square;
+    square.push_back(Point{0, 0}); square.push_back(Point{1, 0});
+    square.push_back(Point{1, 1}); square.push_back(Point{0, 1});
+    arrayWGraph<double> gsq(4);
+    buildGraphFromPoints(gsq, square);
+    CHECK(gsq.numberOfEdges() == 6);          // complete graph K4
+    CHECK(gsq.existsEdge(1, 2) && gsq.existsEdge(2, 1));
+    CHECK(gsq.existsEdge(1, 3) && gsq.existsEdge(1, 4));
+    CHECK(closeTo(gsq.degree(1) + 0.0, 3.0));
+    CHECK(gsq.cycle() == true);               // K4 has triangles
+    // weight of diagonal (1,3) = sqrt(2)
+    vertexIterator<double>* it = gsq.iterator(1);
+    int to; double wt; double diagW = -1;
+    while ((to = it->next(wt)) != 0)
+        if (to == 3) diagW = wt;
+    delete it;
+    CHECK(closeTo(diagW, sqrt(2.0)));
+
+    bool threw = false;
+    try { vector<Point> p2(3); buildGraphFromPoints(gsq, p2); }
+    catch (illegalParameterValue&) { threw = true; }
+    CHECK(threw);
+
+    // ---------- TSP DP vs brute force (n = 6, 8) ----------
+    for (int n = 6; n <= 8; n += 2)
+    {
+        vector<Point> pts = makeRandomPoints(n, 100u + n);
+        arrayWGraph<double> g(n);
+        buildGraphFromPoints(g, pts);
+
+        TSPResult dp = solveTSP(g);
+        TSPResult br = solveTSPBrute(g);
+        CHECK(validTour(dp.tour, n));
+        CHECK(validTour(br.tour, n));
+        CHECK(closeTo(dp.cost, br.cost));
+
+        // DP cost equals cost recomputed from its own tour
+        vector<vector<double> > w = weightMatrix(g);
+        CHECK(closeTo(dp.cost, tourCost(dp.tour, w)));
+    }
+
+    // ---------- TSP DP medium (n = 11) ----------
+    {
+        vector<Point> pts = makeRandomPoints(11, 20261221u);
+        arrayWGraph<double> g(11);
+        buildGraphFromPoints(g, pts);
+        TSPResult dp = solveTSP(g);
+        CHECK(validTour(dp.tour, 11));
+        vector<vector<double> > w = weightMatrix(g);
+        CHECK(closeTo(dp.cost, tourCost(dp.tour, w)));
+    }
+
+    // ---------- TSP DP large (n = 16) ----------
+    {
+        vector<Point> pts = makeRandomPoints(16, 20261222u);
+        arrayWGraph<double> g(16);
+        buildGraphFromPoints(g, pts);
+        TSPResult dp = solveTSP(g);
+        CHECK(validTour(dp.tour, 16));
+    }
+
+    // ---------- NN + 2-opt: valid tour, cost >= optimum ----------
+    {
+        vector<Point> pts = makeRandomPoints(12, 42u);
+        arrayWGraph<double> g(12);
+        buildGraphFromPoints(g, pts);
+        TSPResult dp = solveTSP(g);
+        TSPResult h = solveTSPNN2Opt(g);
+        CHECK(validTour(h.tour, 12));
+        CHECK(h.cost + 1e-9 >= dp.cost);
+    }
+
+    // ---------- edge cases ----------
+    {
+        arrayWGraph<double> e0(0), e1(1);
+        TSPResult r0 = solveTSP(e0), r1 = solveTSP(e1);
+        CHECK(r0.cost == 0.0 && r0.tour.empty());
+        CHECK(r1.cost == 0.0 && r1.tour.size() == 1 && r1.tour[0] == 1);
+
+        arrayWGraph<double> big(20);
+        bool thrown = false;
+        try { solveTSP(big); }
+        catch (illegalParameterValue&) { thrown = true; }
+        CHECK(thrown);
+    }
+
+    // ---------- CVRP: line instance, 1 depot + 3 customers at x=1,2,3 ----------
+    {
+        vector<Point> line;
+        line.push_back(Point{0, 0});
+        line.push_back(Point{1, 0});
+        line.push_back(Point{2, 0});
+        line.push_back(Point{3, 0});
+        arrayWGraph<double> g(4);
+        buildGraphFromPoints(g, line);
+
+        // demands: depot 0; customers 6,6,6 ; K=2, Q=12
+        // optimal: {2} (cost 2) + {3,4} (1->3->4->1 = 2+1+3=6) => 8
+        vector<double> dem(5, 0.0);
+        dem[2] = 6; dem[3] = 6; dem[4] = 6;
+        VRPResult v = solveVRP(g, dem, 2, 12.0);
+        CHECK(closeTo(v.totalCost, 8.0));
+        CHECK(v.routes.size() == 2);
+        double sumLoad = 0.0;
+        int visited = 0;
+        vector<int> seen(5, 0);
+        for (size_t k = 0; k < v.routes.size(); ++k)
+        {
+            sumLoad += v.loads[k];
+            CHECK(v.loads[k] <= 12.0 + 1e-9);
+            if (!v.routes[k].empty())
+            {
+                CHECK(v.routes[k].front() == 1 && v.routes[k].back() == 1);
+                for (size_t i = 1; i + 1 < v.routes[k].size(); ++i)
+                {
+                    int c = v.routes[k][i];
+                    seen[c]++;
+                    ++visited;
+                }
+            }
+        }
+        CHECK(closeTo(sumLoad, 18.0));
+        CHECK(visited == 3);
+        CHECK(seen[2] == 1 && seen[3] == 1 && seen[4] == 1);
+
+        // infeasible: K=1, cap=12 (total demand 18)
+        VRPResult inf = solveVRP(g, dem, 1, 12.0);
+        CHECK(std::isinf(inf.totalCost));
+
+        // K=1 with large capacity == TSP
+        VRPResult one = solveVRP(g, dem, 1, 1000.0);
+        TSPResult tsp = solveTSP(g);
+        CHECK(closeTo(one.totalCost, tsp.cost));
+    }
+
+    // ---------- CVRP random 10-vertex instance (depot + 9 customers) ----------
+    {
+        vector<Point> pts = makeRandomPoints(10, 20261223u);
+        arrayWGraph<double> g(10);
+        buildGraphFromPoints(g, pts);
+        vector<double> dem(11, 0.0);
+        double dd[9] = {12, 18, 15, 20, 10, 14, 16, 11, 13};
+        for (int i = 0; i < 9; ++i) dem[i + 2] = dd[i];
+
+        VRPResult v = solveVRP(g, dem, 3, 50.0);
+        CHECK(!std::isinf(v.totalCost));
+        CHECK(v.routes.size() == 3);
+        double sumLoad = 0.0;
+        vector<int> seen(11, 0);
+        vector<vector<double> > w = weightMatrix(g);
+        double totalCheck = 0.0;
+        for (size_t k = 0; k < v.routes.size(); ++k)
+        {
+            sumLoad += v.loads[k];
+            CHECK(v.loads[k] <= 50.0 + 1e-9);
+            if (!v.routes[k].empty())
+            {
+                CHECK(v.routes[k].front() == 1 && v.routes[k].back() == 1);
+                totalCheck += tourCost(v.routes[k], w);
+                for (size_t i = 1; i + 1 < v.routes[k].size(); ++i)
+                    seen[v.routes[k][i]]++;
+            }
+        }
+        CHECK(closeTo(sumLoad, 129.0));
+        CHECK(closeTo(totalCheck, v.totalCost));
+        for (int c = 2; c <= 10; ++c)
+            CHECK(seen[c] == 1);
+    }
+
+    cout << "logistics checks: " << checks << ", failures: " << failures << endl;
+    return failures == 0 ? 0 : 1;
+}

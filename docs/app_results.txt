@@ -1,0 +1,22 @@
+== small (n=6: depot 1 + 5 customers) ==
+edges = 15, cycle() = true
+DP     : cost=25.521 ms=0.013 tour=1 -> 4 -> 6 -> 5 -> 3 -> 2 -> 1
+Brute  : cost=25.521 ms=0.017 tour=1 -> 4 -> 6 -> 5 -> 3 -> 2 -> 1
+NN+2opt: cost=25.521 ms=0.004 tour=1 -> 2 -> 3 -> 5 -> 6 -> 4 -> 1
+
+== medium (n=11) ==
+edges = 55
+DP     : cost=342.330 ms=0.561 tour=1 -> 7 -> 8 -> 5 -> 2 -> 6 -> 9 -> 3 -> 11 -> 10 -> 4 -> 1
+NN+2opt: cost=342.330 ms=0.007 gap=0.000%
+
+== large (n=16) ==
+edges = 120
+DP     : cost=381.402 ms=24.741 tour=1 -> 4 -> 2 -> 15 -> 14 -> 9 -> 10 -> 16 -> 6 -> 7 -> 8 -> 13 -> 12 -> 11 -> 5 -> 3 -> 1
+NN+2opt: cost=381.402 ms=0.010 gap=0.000%
+
+== VRP (n=10: depot 1 + 9 customers), K=3, Q=50 ==
+totalCost=435.679 ms=0.379
+vehicle 1 load=46 : 1 -> 10 -> 2 -> 9 -> 6 -> 1
+vehicle 2 load=49 : 1 -> 8 -> 3 -> 4 -> 1
+vehicle 3 load=34 : 1 -> 7 -> 5 -> 1
+
