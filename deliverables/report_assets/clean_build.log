@@ -1,0 +1,10 @@
+[1/1] Cleaning all built files...
+Cleaning... 8 files.
+[1/8] Building CXX object CMakeFiles/test_graph.dir/tests/test_graph.cpp.obj
+[2/8] Linking CXX executable test_graph.exe
+[3/8] Building CXX object CMakeFiles/test_vrp.dir/tests/test_vrp.cpp.obj
+[4/8] Building CXX object CMakeFiles/test_tsp.dir/tests/test_tsp.cpp.obj
+[5/8] Linking CXX executable test_vrp.exe
+[6/8] Linking CXX executable test_tsp.exe
+[7/8] Building CXX object CMakeFiles/routeopt.dir/src/main.cpp.obj
+[8/8] Linking CXX executable routeopt.exe

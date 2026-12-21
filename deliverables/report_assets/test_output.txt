@@ -1,0 +1,11 @@
+=== test_graph ===
+test_graph: all OK
+=== test_tsp ===
+  demo8: DP=74 NN=81 2opt=75
+test_tsp: all OK
+=== test_vrp ===
+  vrp_demo6: routes=3 cost=106
+    1 2 5 1 
+    1 3 6 1 
+    1 4 1 
+test_vrp: all OK
