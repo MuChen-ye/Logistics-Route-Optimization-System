@@ -44,6 +44,17 @@ protected:
     int arcCap;
     int* start;               // start[v] = index of first arc of v (size n + 2)
     int* count;               // count[v] = number of arcs of v    (size n + 2)
+    mutable bool dirty;       // true: edits happened, arcs/start/count stale
+    int rebuildCount;         // how many times rebuild() actually ran
+
+    void ensureBuilt() const
+    {// Make arcs/start/count consistent with edges[] on demand.
+        if (dirty)
+        {
+            arrayWGraph<T>* self = const_cast<arrayWGraph<T>*>(this);
+            self->rebuild();
+        }
+    }
 
     void checkVertex(int v) const
     {// Verify that v is a valid vertex number.
@@ -132,6 +143,8 @@ protected:
             ++cur[v];
         }
         delete[] cur;
+        dirty = false;
+        ++rebuildCount;
     }
 
     void release()
@@ -161,6 +174,8 @@ protected:
             start[i] = 0;
             count[i] = 0;
         }
+        dirty = true;
+        rebuildCount = 0;
         rebuild();
     }
 
@@ -182,6 +197,8 @@ public:
             start[i] = 0;
             count[i] = 0;
         }
+        dirty = false;
+        rebuildCount = 0;
     }
 
     arrayWGraph(const arrayWGraph<T>& other)
@@ -215,6 +232,7 @@ public:
     {
         if (i < 1 || j < 1 || i > n || j > n)
             return false;
+        ensureBuilt();
         for (int k = start[i]; k < start[i] + count[i]; ++k)
             if (arcs[k].to == j)
                 return true;
@@ -245,7 +263,7 @@ public:
             edges[e].weight = w;
             ++e;
         }
-        rebuild();
+        dirty = true;                 // lazy rebuild: done on first query/flush()
     }
 
     void eraseEdge(int i, int j)
@@ -258,12 +276,13 @@ public:
         if (idx < 0)
             return;
         edges[idx] = edges[--e];
-        rebuild();
+        dirty = true;
     }
 
     int degree(int theVertex) const
     {
         checkVertex(theVertex);
+        ensureBuilt();
         return count[theVertex];
     }
 
@@ -309,12 +328,14 @@ public:
     vertexIterator<T>* iterator(int theVertex)
     {
         checkVertex(theVertex);
+        ensureBuilt();
         return new myIterator(arcs, start[theVertex],
                               start[theVertex] + count[theVertex]);
     }
 
     void output(ostream& out) const
     {// One line per vertex: its neighbors with edge weights.
+        ensureBuilt();
         for (int v = 1; v <= n; ++v)
         {
             out << "Vertex " << v << " =";
@@ -335,10 +356,17 @@ public:
     }
 
     // ---- helpers for the application layer (non-virtual) ----
+    void flush()
+    {// Force the pending rebuild now (useful before timing queries).
+        ensureBuilt();
+    }
+
+    int rebuildsDone() const { return rebuildCount; }
+
     void clear()
     {// Delete all edges.
         e = 0;
-        rebuild();
+        dirty = true;
     }
 
     void buildFromEdges(int cnt, const int* u, const int* v, const T* w)
@@ -371,7 +399,7 @@ public:
                 ++e;
             }
         }
-        rebuild();
+        dirty = true;
     }
 };
 

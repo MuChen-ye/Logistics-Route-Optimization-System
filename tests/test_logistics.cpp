@@ -219,6 +219,86 @@ int main()
             CHECK(seen[c] == 1);
     }
 
+    // ---------- Clarke-Wright savings heuristic ----------
+    {
+        vector<Point> line;
+        line.push_back(Point{0, 0});
+        line.push_back(Point{1, 0});
+        line.push_back(Point{2, 0});
+        line.push_back(Point{3, 0});
+        arrayWGraph<double> g(4);
+        buildGraphFromPoints(g, line);
+        vector<double> dem(5, 0.0);
+        dem[2] = 6; dem[3] = 6; dem[4] = 6;
+        VRPResult v = solveVRPSavings(g, dem, 2, 12.0);
+        CHECK(closeTo(v.totalCost, 8.0));
+        CHECK(v.routes.size() == 2);
+    }
+    {
+        vector<Point> pts = makeRandomPoints(10, 20261223u);
+        arrayWGraph<double> g(10);
+        buildGraphFromPoints(g, pts);
+        vector<double> dem(11, 0.0);
+        double dd[9] = {12, 18, 15, 20, 10, 14, 16, 11, 13};
+        for (int i = 0; i < 9; ++i) dem[i + 2] = dd[i];
+        VRPResult ex = solveVRP(g, dem, 3, 50.0);
+        VRPResult hv = solveVRPSavings(g, dem, 3, 50.0);
+        CHECK(!std::isinf(hv.totalCost));
+        CHECK(hv.totalCost + 1e-9 >= ex.totalCost);
+        int visited = 0; double sumLoad = 0.0;
+        vector<int> seen(11, 0);
+        for (size_t k = 0; k < hv.routes.size(); ++k)
+        {
+            sumLoad += hv.loads[k];
+            CHECK(hv.loads[k] <= 50.0 + 1e-9);
+            if (!hv.routes[k].empty())
+            {
+                CHECK(hv.routes[k].front() == 1 && hv.routes[k].back() == 1);
+                for (size_t i = 1; i + 1 < hv.routes[k].size(); ++i)
+                {
+                    seen[hv.routes[k][i]]++;
+                    ++visited;
+                }
+            }
+        }
+        CHECK(visited == 9);
+        for (int c = 2; c <= 10; ++c) CHECK(seen[c] == 1);
+        CHECK(closeTo(sumLoad, 129.0));
+    }
+    // larger instance: 1 depot + 30 customers, K=4, Q=100
+    {
+        vector<Point> pts = makeRandomPoints(31, 20261224u);
+        arrayWGraph<double> g(31);
+        buildGraphFromPoints(g, pts);
+        vector<double> dem(32, 0.0);
+        srand(999u);
+        double totalDemand = 0.0;
+        for (int c = 2; c <= 31; ++c) { dem[c] = 5 + rand() % 16; totalDemand += dem[c]; }
+        VRPResult hv = solveVRPSavings(g, dem, 4, 100.0);
+        CHECK(!std::isinf(hv.totalCost));
+        int usedVeh = 0; int visited = 0; double sumLoad = 0.0;
+        vector<int> seen(32, 0);
+        for (size_t k = 0; k < hv.routes.size(); ++k)
+        {
+            sumLoad += hv.loads[k];
+            CHECK(hv.loads[k] <= 100.0 + 1e-9);
+            if (!hv.routes[k].empty())
+            {
+                ++usedVeh;
+                CHECK(hv.routes[k].front() == 1 && hv.routes[k].back() == 1);
+                for (size_t i = 1; i + 1 < hv.routes[k].size(); ++i)
+                {
+                    seen[hv.routes[k][i]]++;
+                    ++visited;
+                }
+            }
+        }
+        CHECK(usedVeh <= 4);
+        CHECK(visited == 30);
+        for (int c = 2; c <= 31; ++c) CHECK(seen[c] == 1);
+        CHECK(closeTo(sumLoad, totalDemand));
+    }
+
     cout << "logistics checks: " << checks << ", failures: " << failures << endl;
     return failures == 0 ? 0 : 1;
 }

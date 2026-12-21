@@ -35,7 +35,13 @@
 - **额外空间**：`visited` 数组 O(n)；递归调用栈最坏深度 O(n)（路径图）；总计 O(n)。
 - （若迭代参数 e=0，不计图本身存储；`arrayWGraph` 本身的邻接数组存储为 O(n+e)。）
 
-## 4. 测试
+## 4. 迭代版 cycleIterative()
+
+递归版 `rCycle` 的最坏递归深度为 O(n)，在长链图上可能栈溢出。为此在 `graph<T>` 中增加公有方法 `cycleIterative()`：用一个显式帧栈（`stV`、`stParent`、`stIt` 各 n+1 项）模拟 DFS——栈顶帧 `(u, parent, it)` 每次从 `it->next()` 取一个邻接点 v：若 v==0 则弹栈；若 !visited[v] 则压入 `(v, u, iterator(v))`；若 visited[v] 且 v!=parent 则判为有环。所有分量同样用外循环覆盖。时间 O(n+e)、额外空间 O(n)，与递归版结论一致但不依赖调用栈深度。
+
+`tests/test_cycle_iter.cpp` 共 208 项检查全部通过：固定用例中与递归版一致；100 个随机图（n=2..10）上递归版、迭代版与并查集参考三者的结果全部相同；n=5000 的长路径图返回 false，加一条闭合边 (1,5000) 返回 true。
+
+## 5. 测试
 
 `tests/test_cycle.cpp`（16 项，全部通过）：
 

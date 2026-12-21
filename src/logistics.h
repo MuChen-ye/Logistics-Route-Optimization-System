@@ -384,4 +384,123 @@ inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
     return res;
 }
 
+
+// ---------- heuristic CVRP: Clarke-Wright savings (parallel) ----------
+// Works for larger m (no 2^m DP); routes start at each customer and are merged
+// greedily by savings s(i,j) = d(1,i)+d(1,j)-d(i,j), respecting capacity Q.
+// K is the allowed vehicle count: merges continue only while the route count
+// is > K; at the end if routes still exceed K the instance is reported infeasible.
+inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& demand,
+                                 int K, double capacity)
+{
+    int n = g.numberOfVertices();
+    int m = n - 1;
+    VRPResult res;
+    res.totalCost = numeric_limits<double>::infinity();
+    if (m <= 0) { res.totalCost = 0.0; res.routes.resize(K); res.loads.assign(K, 0.0); return res; }
+    if (K < 1) throw illegalParameterValue("VRP: K must be >= 1");
+
+    vector<vector<double> > w = weightMatrix(g);
+    vector<double> dem(m);
+    double totalDemand = 0.0;
+    for (int i = 0; i < m; ++i)
+    {
+        dem[i] = demand[i + 2];
+        if (dem[i] < 0) throw illegalParameterValue("VRP: negative demand");
+        totalDemand += dem[i];
+    }
+    if (totalDemand > K * capacity + 1e-9)
+        return res;
+
+    vector<vector<int> > routes(m);      // routes[rid] = ordered customer vertices
+    vector<double> load(m, 0.0);
+    vector<int> routeOf(m);
+    vector<char> active(m, 0);
+    for (int i = 0; i < m; ++i)
+    {
+        routes[i].push_back(i + 2);
+        load[i] = dem[i];
+        routeOf[i] = i;
+        active[i] = 1;
+    }
+    int routeCount = m;
+
+    struct Sav { double s; int i, j; };
+    vector<Sav> sv;
+    for (int i = 0; i < m; ++i)
+        for (int j = i + 1; j < m; ++j)
+        {
+            double s = w[1][i + 2] + w[1][j + 2] - w[i + 2][j + 2];
+            if (s > 1e-12)
+            {
+                Sav e; e.s = s; e.i = i; e.j = j;
+                sv.push_back(e);
+            }
+        }
+    // insertion sort descending by saving (m is small enough for heuristic use)
+    for (size_t a = 1; a < sv.size(); ++a)
+    {
+        Sav key = sv[a];
+        size_t b = a;
+        while (b > 0 && sv[b - 1].s < key.s)
+        {
+            sv[b] = sv[b - 1];
+            --b;
+        }
+        sv[b] = key;
+    }
+
+    for (size_t k = 0; k < sv.size() && routeCount > K; ++k)
+    {
+        int i = sv[k].i, j = sv[k].j;
+        int ri = routeOf[i], rj = routeOf[j];
+        if (ri == rj) continue;
+        if (load[ri] + load[rj] > capacity + 1e-9) continue;
+
+        vector<int>& A = routes[ri];
+        vector<int>& B = routes[rj];
+        bool iAtEnd = (A.back() == i + 2 || A.front() == i + 2);
+        bool jAtEnd = (B.back() == j + 2 || B.front() == j + 2);
+        if (!iAtEnd || !jAtEnd) continue;
+
+        // orient A so that i is at the back, B so that j is at the front
+        if (A.back() != i + 2) reverse(A.begin(), A.end());
+        if (B.front() != j + 2) reverse(B.begin(), B.end());
+
+        for (size_t t = 0; t < B.size(); ++t)
+        {
+            int cust = B[t];
+            routeOf[cust - 2] = ri;
+            A.push_back(cust);
+        }
+        load[ri] += load[rj];
+        active[rj] = 0;
+        B.clear();
+        --routeCount;
+    }
+
+    if (routeCount > K)
+        return res;                      // cannot fit in K vehicles
+
+    res.routes.resize(K);
+    res.loads.assign(K, 0.0);
+    double total = 0.0;
+    int slot = 0;
+    for (int r = 0; r < m; ++r)
+    {
+        if (!active[r]) continue;
+        vector<int>& R = routes[r];
+        vector<int> full;
+        full.push_back(1);
+        for (size_t t = 0; t < R.size(); ++t) full.push_back(R[t]);
+        full.push_back(1);
+        res.routes[slot] = full;
+        res.loads[slot] = load[r];
+        total += tourCost(full, w);
+        ++slot;
+    }
+    res.totalCost = total;
+    return res;
+}
+
 #endif

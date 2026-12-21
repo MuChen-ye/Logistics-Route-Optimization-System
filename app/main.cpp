@@ -144,6 +144,51 @@ int main()
             else printTour(v.routes[k]);
             cout << endl;
         }
+
+        Clock::time_point t1 = Clock::now();
+        VRPResult hv = solveVRPSavings(g, dem, 3, 50.0);
+        double tS = msSince(t1);
+        cout << "Savings heuristic: totalCost=" << hv.totalCost << " ms=" << tS
+             << " gap=" << (hv.totalCost - v.totalCost) / v.totalCost * 100.0 << "%" << endl;
+        for (size_t k = 0; k < hv.routes.size(); ++k)
+        {
+            if (hv.routes[k].empty()) continue;
+            cout << "vehicle " << (k + 1) << " load=" << setprecision(0) << hv.loads[k]
+                 << setprecision(3) << " : ";
+            printTour(hv.routes[k]);
+            cout << endl;
+        }
+        cout << endl;
+    }
+
+    // ---------- larger VRP by Clarke-Wright savings: 1 depot + 30 customers ----------
+    {
+        vector<Point> pts = makeRandomPoints(31, 20261224u);
+        arrayWGraph<double> g(31);
+        buildGraphFromPoints(g, pts);
+        vector<double> dem(32, 0.0);
+        srand(999u);
+        double totalDemand = 0.0;
+        for (int c = 2; c <= 31; ++c) { dem[c] = 5 + rand() % 16; totalDemand += dem[c]; }
+
+        Clock::time_point t0 = Clock::now();
+        VRPResult hv = solveVRPSavings(g, dem, 4, 100.0);
+        double tS = msSince(t0);
+        cout << "== VRP large (n=31: depot 1 + 30 customers), K=4, Q=100 ==" << endl;
+        cout << "totalDemand=" << totalDemand << " totalCost=" << hv.totalCost
+             << " ms=" << tS << endl;
+        int used = 0;
+        for (size_t k = 0; k < hv.routes.size(); ++k)
+        {
+            if (hv.routes[k].empty()) continue;
+            ++used;
+            cout << "vehicle " << (k + 1) << " load=" << setprecision(0) << hv.loads[k]
+                 << setprecision(3) << " stops=" << (hv.routes[k].size() - 2)
+                 << " : ";
+            printTour(hv.routes[k]);
+            cout << endl;
+        }
+        cout << "vehicles used = " << used << " / 4" << endl;
         cout << endl;
     }
 

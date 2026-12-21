@@ -140,7 +140,7 @@ int main()
     int sizes[] = {100, 200, 400, 800, 1600};
 
     cout << "n,m,"
-         << "build_array_ms,build_matrix_ms,build_linked_ms,"
+         << "build_array_ms,build_array_eager_ms,build_matrix_ms,build_linked_ms,"
          << "exists_array_ms,exists_matrix_ms,exists_linked_ms,"
          << "degree_array_ms,degree_matrix_ms,degree_linked_ms,"
          << "traverse_array_ms,traverse_matrix_ms,traverse_linked_ms,"
@@ -156,6 +156,15 @@ int main()
         arrayWGraph<double>    ga(n);
         adjacencyWGraph<double> gm(n, 0.0);
         linkedWGraph<double>    gl(n);
+
+        arrayWGraph<double> gae(n);
+        Clock::time_point te0 = Clock::now();
+        for (size_t i = 0; i < es.size(); ++i)
+        {
+            gae.insertEdge(new weightedEdge<double>(es[i].u, es[i].v, es[i].w));
+            gae.flush();                       // emulate eager rebuild after every insert
+        }
+        double eagerMs = msSince(te0);
 
         Row ra = runOn(ga, es, qs);
         Row rm = runOn(gm, es, qs);
@@ -179,7 +188,7 @@ int main()
 
         cout << fixed << setprecision(4)
              << n << "," << m << ","
-             << ra.build_ms << "," << rm.build_ms << "," << rl.build_ms << ","
+             << ra.build_ms << "," << eagerMs << "," << rm.build_ms << "," << rl.build_ms << ","
              << ra.exists_ms << "," << rm.exists_ms << "," << rl.exists_ms << ","
              << ra.degree_ms << "," << rm.degree_ms << "," << rl.degree_ms << ","
              << ra.traverse_ms << "," << rm.traverse_ms << "," << rl.traverse_ms << ","

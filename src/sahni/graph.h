@@ -149,6 +149,67 @@ class graph
          return found;
       }
 
+      bool cycleIterative()
+      {// Iterative DFS version of cycle(): avoids recursion depth O(n).
+       // A frame stack holds (vertex, parent, active iterator).  Each arc is
+       // examined once, so time O(n + e); space O(n) for the frame stack.
+         if (directed())
+            throw undefinedMethod
+            ("graph::cycleIterative() not defined for directed graphs");
+         int n = numberOfVertices();
+         if (n <= 0)
+            return false;
+         bool* visited = new bool[n + 1];
+         for (int i = 0; i <= n; ++i)
+            visited[i] = false;
+         int* stV = new int[n + 1];
+         int* stParent = new int[n + 1];
+         vertexIterator<T>** stIt = new vertexIterator<T>*[n + 1];
+         bool found = false;
+         for (int s = 1; s <= n && !found; ++s)
+         {
+            if (visited[s])
+               continue;
+            int top = 0;
+            visited[s] = true;
+            stV[top] = s;
+            stParent[top] = 0;
+            stIt[top] = iterator(s);
+            ++top;
+            while (top > 0 && !found)
+            {
+               int u = stV[top - 1];
+               int parent = stParent[top - 1];
+               int v = stIt[top - 1]->next();
+               if (v == 0)
+               {
+                  delete stIt[top - 1];
+                  --top;
+                  continue;
+               }
+               if (!visited[v])
+               {
+                  visited[v] = true;
+                  stV[top] = v;
+                  stParent[top] = u;
+                  stIt[top] = iterator(v);
+                  ++top;
+               }
+               else if (v != parent)
+               {
+                  found = true;
+               }
+            }
+            while (top > 0)
+               delete stIt[--top];
+         }
+         delete[] stV;
+         delete[] stParent;
+         delete[] stIt;
+         delete[] visited;
+         return found;
+      }
+
       int labelComponents(int c[])
       {// Label the components of an undirected graph. 
        // Return the number of components.
