@@ -28,6 +28,7 @@ int main()
     CHECK(empty.numberOfEdges() == 0);
     CHECK(empty.directed() == false);
     CHECK(empty.weighted() == true);
+    CHECK(empty.connected() == true);   // empty graph edge case (also exercises n==0 guard)
 
     // ---------- build a small weighted undirected graph ----------
     // 4 vertices, edges: (1,2,5) (1,3,2) (2,3,1) (3,4,7)

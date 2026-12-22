@@ -107,6 +107,8 @@ class graph
             ("graph::connected() not defined for directed graphs");
    
          int n = numberOfVertices();
+         if (n <= 0)
+            return true;             // empty graph is conventionally connected
       
          reach = new int [n + 1];  // by default reach[i] = 0
          for (int i = 0; i <= n; i++)
