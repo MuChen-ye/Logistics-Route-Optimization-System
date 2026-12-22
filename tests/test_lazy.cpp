@@ -20,9 +20,9 @@ int main()
     CHECK(g.rebuildsDone() == 0);
 
     // three inserts: no rebuild yet
-    g.insertEdge(new weightedEdge<double>(1, 2, 1.0));
-    g.insertEdge(new weightedEdge<double>(2, 3, 2.0));
-    g.insertEdge(new weightedEdge<double>(3, 4, 3.0));
+    g.insertEdge(1, 2, 1.0);
+    g.insertEdge(2, 3, 2.0);
+    g.insertEdge(3, 4, 3.0);
     CHECK(g.numberOfEdges() == 3);
     CHECK(g.rebuildsDone() == 0);
 
@@ -33,7 +33,7 @@ int main()
     CHECK(g.rebuildsDone() == 1);          // no extra rebuild
 
     // insert then query -> one more rebuild
-    g.insertEdge(new weightedEdge<double>(1, 4, 4.0));
+    g.insertEdge(1, 4, 4.0);
     CHECK(g.rebuildsDone() == 1);          // still lazy
     CHECK(g.existsEdge(4, 1) == true);
     CHECK(g.rebuildsDone() == 2);
@@ -45,7 +45,7 @@ int main()
     CHECK(g.rebuildsDone() == 3);
 
     // duplicate insert updates weight; iterator sees the new weight
-    g.insertEdge(new weightedEdge<double>(1, 2, 9.5));
+    g.insertEdge(1, 2, 9.5);
     CHECK(g.numberOfEdges() == 3);
     vertexIterator<double>* it = g.iterator(1);
     int to; double w; bool found = false;
@@ -54,9 +54,76 @@ int main()
     delete it;
     CHECK(found);
 
+    // ---------- weight-only update on a clean graph: no rebuild, live iterator stays valid ----------
+    int beforeW = g.rebuildsDone();
+    vertexIterator<double>* live = g.iterator(1);
+    g.insertEdge(1, 2, 11.25);              // existing pair: only weight changes
+    CHECK(g.rebuildsDone() == beforeW);     // topology unchanged -> no rebuild
+    double liveWeight = 0.0; bool liveSawNewWeight = false;
+    int nbr;
+    while ((nbr = live->next(liveWeight)) != 0)
+        if (nbr == 2 && fabs(liveWeight - 11.25) < 1e-9) liveSawNewWeight = true;
+    delete live;
+    CHECK(liveSawNewWeight);                // in-place refresh; iterator was not invalidated
+
+    // weight update while topology is already dirty: edges[] is updated, rebuild sees final weight
+    arrayWGraph<double> wd(3);
+    wd.insertEdge(1, 2, 1.0);
+    wd.insertEdge(1, 2, 8.0);
+    CHECK(wd.rebuildsDone() == 0);
+    vertexIterator<double>* wid = wd.iterator(1);
+    double gotW = 0.0; wid->next(gotW); delete wid;
+    CHECK(fabs(gotW - 8.0) < 1e-9 && wd.rebuildsDone() == 1);
+
+    // ---------- topology edit invalidates a live iterator deterministically ----------
+    arrayWGraph<int> inv(4);
+    inv.insertEdge(1, 2, 1); inv.insertEdge(2, 3, 1);
+    vertexIterator<int>* stale = inv.iterator(1); // forces rebuild, cache clean
+    bool invalidThrown = false;
+    try
+    {
+        inv.insertEdge(3, 4, 1);         // topology change bumps structureVersion
+        stale->next();                   // must throw, not read stale/freed memory
+    }
+    catch (logic_error&) { invalidThrown = true; }
+    CHECK(invalidThrown);
+    delete stale;
+
+    // ---------- eager policy: every topology edit rebuilds immediately ----------
+    arrayWGraph<double> eg(5, false);
+    CHECK(eg.lazyRebuildEnabled() == false);
+    eg.insertEdge(1, 2, 1.0);
+    CHECK(eg.rebuildsDone() == 1);
+    eg.insertEdge(2, 3, 2.0);
+    CHECK(eg.rebuildsDone() == 2);
+    eg.insertEdge(1, 2, 7.0);               // weight-only still needs no rebuild
+    CHECK(eg.rebuildsDone() == 2);
+    vertexIterator<double>* ei = eg.iterator(1);
+    double ew = 0.0; bool saw7 = false;
+    while ((nbr = ei->next(ew)) != 0) if (nbr == 2 && fabs(ew - 7.0) < 1e-9) saw7 = true;
+    delete ei;
+    CHECK(saw7);
+    eg.eraseEdge(2, 3);
+    CHECK(eg.rebuildsDone() == 3);
+
+    // runtime policy switch: eager flushes pending dirty work; lazy defers again
+    arrayWGraph<int> pol(4);
+    pol.insertEdge(1, 2, 1); pol.insertEdge(2, 3, 1);
+    CHECK(pol.rebuildsDone() == 0 && pol.lazyRebuildEnabled());
+    pol.setLazyRebuild(false);
+    CHECK(pol.rebuildsDone() == 1 && !pol.lazyRebuildEnabled());
+    pol.insertEdge(3, 4, 1);
+    CHECK(pol.rebuildsDone() == 2);
+    pol.setLazyRebuild(true);
+    CHECK(pol.lazyRebuildEnabled());
+    pol.insertEdge(1, 4, 1);
+    CHECK(pol.rebuildsDone() == 2);
+    CHECK(pol.existsEdge(1, 4));
+    CHECK(pol.rebuildsDone() == 3);
+
     // flush(): explicit rebuild, then no redundant rebuild
     int before = g.rebuildsDone();
-    g.insertEdge(new weightedEdge<double>(2, 4, 5.0));
+    g.insertEdge(2, 4, 5.0);
     g.flush();
     CHECK(g.rebuildsDone() == before + 1);
     g.flush();

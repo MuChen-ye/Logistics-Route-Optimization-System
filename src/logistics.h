@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
 #include "arrayWGraph.h"
 
 using namespace std;
@@ -234,13 +235,41 @@ inline TSPResult solveTSPNN2Opt(arrayWGraph<double>& g)
     return res;
 }
 
-// ---------- small CVRP: exact assignment enumeration + Held-Karp routes ----------
+// ---------- CVRP results, exact subset-partition DP and enhanced savings ----------
+enum class VRPStatus
+{
+    ExactOptimal,       // proven optimal by solveVRP (small m)
+    Infeasible,         // proven infeasible (demand exceeds K*Q or exact search empty)
+    HeuristicFeasible,  // feasible solution found by heuristic; optimality NOT guaranteed
+    HeuristicFailed     // heuristic found no <=K-route solution; NOT a proof of infeasibility
+};
+
+inline const char* vrpStatusName(VRPStatus s)
+{
+    switch (s)
+    {
+        case VRPStatus::ExactOptimal: return "EXACT_OPTIMAL";
+        case VRPStatus::Infeasible: return "INFEASIBLE";
+        case VRPStatus::HeuristicFeasible: return "HEURISTIC_FEASIBLE";
+        case VRPStatus::HeuristicFailed: return "HEURISTIC_FAILED";
+    }
+    return "UNKNOWN";
+}
+
 struct VRPResult
 {
-    double totalCost;                  // +inf if infeasible
+    double totalCost;                  // finite iff hasSolution(); +inf otherwise
     vector<vector<int> > routes;       // per vehicle; empty vector = unused vehicle
     vector<double> loads;
-    VRPResult() : totalCost(0.0) {}
+    VRPStatus status;
+    string note;                       // human-readable meaning of status / limitation
+    VRPResult() : totalCost(numeric_limits<double>::infinity()),
+                  status(VRPStatus::Infeasible), note("not solved") {}
+    bool hasSolution() const
+    {
+        return status == VRPStatus::ExactOptimal || status == VRPStatus::HeuristicFeasible;
+    }
+    bool isExact() const { return status == VRPStatus::ExactOptimal; }
 };
 
 static inline vector<int> buildRouteFromMask(int mask, int endJ,
@@ -263,39 +292,19 @@ static inline vector<int> buildRouteFromMask(int mask, int endJ,
     return r;
 }
 
-static inline void vrpAssignDfs(int idx, int m, int K, const vector<double>& dem,
-                                double capacity, vector<int>& maskOf,
-                                vector<double>& load, const vector<double>& routeCost,
-                                double& best, vector<int>& bestMasks)
-{
-    if (idx == m)
-    {
-        double tot = 0.0;
-        for (int k = 0; k < K; ++k)
-            tot += routeCost[maskOf[k]];
-        if (tot < best)
-        {
-            best = tot;
-            bestMasks = maskOf;
-        }
-        return;
-    }
-    for (int k = 0; k < K; ++k)
-    {
-        if (load[k] + dem[idx] <= capacity + 1e-9)
-        {
-            load[k] += dem[idx];
-            maskOf[k] |= (1 << idx);
-            vrpAssignDfs(idx + 1, m, K, dem, capacity, maskOf, load,
-                         routeCost, best, bestMasks);
-            maskOf[k] ^= (1 << idx);
-            load[k] -= dem[idx];
-        }
-    }
-}
-
 // demand is 1-based (size n+1); demand[1] (depot) is ignored.
-// K vehicles of capacity Q; exact for small m <= 14 customers.
+// K identical vehicles of capacity Q; exact for small m <= 14 customers.
+//
+// Improvement over labeled assignment enumeration (O(K^m)):
+//   Stage 1: Held-Karp DP once -> routeCost[S] for every customer subset S.
+//   Stage 2: exact set-partition DP:
+//            best[k][mask] = min cost to partition mask into exactly k nonempty routes.
+//            The route containing the least-numbered customer of mask is chosen as
+//            the distinguished subset sub, so every unordered partition is visited
+//            once (no K! labeling duplicates).
+//            best[k][mask] = min_{sub subset mask, anchor in sub} routeCost[sub]
+//                            + best[k-1][mask \ sub].
+//   Time  O(m^2 2^m + K 3^m), space O(K 2^m + m 2^m).  Much more predictable than K^m.
 inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
                           int K, double capacity)
 {
@@ -303,10 +312,22 @@ inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
     int m = n - 1;
     VRPResult res;
     res.totalCost = numeric_limits<double>::infinity();
-    if (m <= 0) { res.totalCost = 0.0; res.routes.resize(K); res.loads.assign(K, 0.0); return res; }
+    res.status = VRPStatus::Infeasible;
+    if (K < 1) throw illegalParameterValue("VRP: K must be >= 1");
+    if (m < 0) throw illegalParameterValue("VRP: invalid number of vertices");
     if (m > 14)
         throw illegalParameterValue("VRP: number of customers must be <= 14");
-    if (K < 1) throw illegalParameterValue("VRP: K must be >= 1");
+    if ((int)demand.size() < n + 1)
+        throw illegalParameterValue("VRP: demand array is too short");
+    if (m == 0)
+    {
+        res.totalCost = 0.0;
+        res.routes.resize(K);
+        res.loads.assign(K, 0.0);
+        res.status = VRPStatus::ExactOptimal;
+        res.note = "exact optimum: no customers to serve";
+        return res;
+    }
 
     vector<vector<double> > w = weightMatrix(g);
     const double INF = numeric_limits<double>::infinity();
@@ -317,13 +338,22 @@ inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
     for (int i = 0; i < m; ++i)
     {
         dem[i] = demand[i + 2];
-        if (dem[i] < 0) throw illegalParameterValue("VRP: negative demand");
+        if (dem[i] < 0.0) throw illegalParameterValue("VRP: negative demand");
         totalDemand += dem[i];
     }
-    if (totalDemand > K * capacity + 1e-9)
-        return res;   // infeasible
+    if (capacity < 0.0 || totalDemand > K * capacity + 1e-9)
+    {
+        res.note = "INFEASIBLE: total demand exceeds K*capacity (or negative capacity)";
+        return res;
+    }
+    for (int i = 0; i < m; ++i)
+        if (dem[i] > capacity + 1e-9)
+        {
+            res.note = "INFEASIBLE: a single customer exceeds vehicle capacity";
+            return res;
+        }
 
-    // Held-Karp over customers for all subset route costs (depot 1 start/end)
+    // ----- Stage 1: optimal single-vehicle tour cost for every nonempty subset -----
     vector<double> dp((size_t)S * m, INF);
     vector<int> parent((size_t)S * m, -1);
     for (int j = 0; j < m; ++j)
@@ -353,6 +383,11 @@ inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
     routeCost[0] = 0.0;
     for (int mask = 1; mask < S; ++mask)
     {
+        double maskLoad = 0.0;
+        for (int j = 0; j < m; ++j)
+            if (mask & (1 << j)) maskLoad += dem[j];
+        if (maskLoad > capacity + 1e-9)
+            continue;                       // this customer subset cannot be one vehicle's route
         for (int j = 0; j < m; ++j)
         {
             if (!(mask & (1 << j))) continue;
@@ -361,35 +396,200 @@ inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
         }
     }
 
-    vector<int> maskOf(K, 0);
-    vector<double> load(K, 0.0);
-    double best = INF;
-    vector<int> bestMasks;
-    vrpAssignDfs(0, m, K, dem, capacity, maskOf, load, routeCost, best, bestMasks);
-    if (best == INF)
+    // ----- Stage 2: exact unlabeled set-partition DP -----
+    int kmax = K < m ? K : m;              // more than m nonempty vehicles is unnecessary
+    vector<vector<double> > best(kmax + 1, vector<double>(S, INF));
+    vector<vector<int> > chosen(kmax + 1, vector<int>(S, 0));
+    vector<int> bits(S, 0);
+    for (int mask = 1; mask < S; ++mask) bits[mask] = bits[mask >> 1] + (mask & 1);
+    best[0][0] = 0.0;
+    for (int k = 1; k <= kmax; ++k)
+    {
+        for (int mask = 1; mask < S; ++mask)
+        {
+            if (bits[mask] < k) continue;
+            int anchor = mask & -mask;      // lowest set bit: canonical group representative
+            int restBits = mask ^ anchor;
+            // enumerate every subset sub of mask that contains anchor
+            for (int t = restBits; ; t = (t - 1) & restBits)
+            {
+                int sub = t | anchor;
+                double rc = routeCost[sub];
+                if (rc != INF)
+                {
+                    int rest = mask ^ sub;
+                    double prev = best[k - 1][rest];
+                    if (prev != INF)
+                    {
+                        double cand = prev + rc;
+                        if (cand < best[k][mask])
+                        {
+                            best[k][mask] = cand;
+                            chosen[k][mask] = sub;
+                        }
+                    }
+                }
+                if (t == 0) break;
+            }
+        }
+    }
+    double bestCost = INF;
+    int bestK = -1;
+    for (int k = 1; k <= kmax; ++k)
+        if (best[k][S - 1] < bestCost) { bestCost = best[k][S - 1]; bestK = k; }
+    if (bestK < 0 || bestCost == INF)
+    {
+        res.note = "INFEASIBLE: no capacity-feasible assignment exists (exact search)";
         return res;
+    }
 
-    res.totalCost = best;
+    res.totalCost = bestCost;
     res.routes.resize(K);
     res.loads.assign(K, 0.0);
-    for (int k = 0; k < K; ++k)
+    int mask = S - 1;
+    int k = bestK;
+    int slot = 0;
+    while (k > 0)
     {
-        if (bestMasks[k] == 0) continue;
-        res.routes[k] = buildRouteFromMask(bestMasks[k], routeEnd[bestMasks[k]], parent, m);
+        int sub = chosen[k][mask];
+        res.routes[slot] = buildRouteFromMask(sub, routeEnd[sub], parent, m);
         double ld = 0.0;
         for (int i = 0; i < m; ++i)
-            if (bestMasks[k] & (1 << i)) ld += dem[i];
-        res.loads[k] = ld;
+            if (sub & (1 << i)) ld += dem[i];
+        res.loads[slot] = ld;
+        mask ^= sub;
+        --k;
+        ++slot;
     }
+    res.status = VRPStatus::ExactOptimal;
+    res.note = "EXACT_OPTIMAL: Held-Karp route costs + canonical subset-partition DP";
     return res;
 }
 
+// ---------- heuristic CVRP: enhanced parallel Clarke-Wright savings ----------
+// 1) Start with one route per customer; merge in decreasing positive saving
+//    s(i,j)=d(1,i)+d(1,j)-d(i,j) while endpoints/capacity allow.  Merging is
+//    continued even after routeCount <= K: using fewer than K vehicles is legal
+//    and every accepted positive saving lowers total distance.
+// 2) Polish each route with 2-opt.
+// 3) Repeatedly apply first-improving inter-route relocate and swap moves,
+//    each guarded by the capacity limit, until no improving move remains.
+// The result is a feasible local-search heuristic, never a proof of optimality.
+// Failure to reach <= K routes is reported as HEURISTIC_FAILED (not INFEASIBLE).
+static inline double routeOrZeroCost(const vector<int>& r, const vector<vector<double> >& w)
+{
+    return r.empty() ? 0.0 : tourCost(r, w);
+}
 
-// ---------- heuristic CVRP: Clarke-Wright savings (parallel) ----------
-// Works for larger m (no 2^m DP); routes start at each customer and are merged
-// greedily by savings s(i,j) = d(1,i)+d(1,j)-d(i,j), respecting capacity Q.
-// K is the allowed vehicle count: merges continue only while the route count
-// is > K; at the end if routes still exceed K the instance is reported infeasible.
+static inline bool polishRoute2Opt(vector<int>& r, const vector<vector<double> >& w)
+{
+    if (r.size() < 4) return false;          // fewer than two customers
+    bool any = false;
+    bool improved = true;
+    while (improved)
+    {
+        improved = false;
+        for (int i = 1; i <= (int)r.size() - 3; ++i)
+        {
+            for (int j = i + 1; j <= (int)r.size() - 2; ++j)
+            {
+                int a = r[i - 1], b = r[i], c = r[j], d = r[j + 1];
+                if (w[a][c] + w[b][d] + 1e-12 < w[a][b] + w[c][d])
+                {
+                    reverse(r.begin() + i, r.begin() + j + 1);
+                    improved = true;
+                    any = true;
+                }
+            }
+        }
+    }
+    return any;
+}
+
+static inline bool relocateOnce(vector<vector<int> >& routes, vector<double>& loads,
+                                const vector<double>& dem, double capacity,
+                                const vector<vector<double> >& w)
+{
+    int K = (int)routes.size();
+    for (int a = 0; a < K; ++a)
+    {
+        if (routes[a].empty()) continue;
+        for (int pa = 1; pa + 1 < (int)routes[a].size(); ++pa)
+        {
+            int cust = routes[a][pa];
+            double need = dem[cust - 2];
+            vector<int> na = routes[a];
+            na.erase(na.begin() + pa);
+            if (na.size() == 2) na.clear();   // only depot-duplicates remain -> unused route
+            for (int b = 0; b < K; ++b)
+            {
+                if (b == a) continue;
+                if (loads[b] + need > capacity + 1e-9) continue;
+                vector<int> nb = routes[b].empty() ? vector<int>{1, 1} : routes[b];
+                double oldCost = routeOrZeroCost(routes[a], w) + routeOrZeroCost(routes[b], w);
+                for (int pb = 1; pb < (int)nb.size(); ++pb)     // insert before some node (or final depot)
+                {
+                    vector<int> cand;
+                    cand.reserve(nb.size() + 1);
+                    for (int i = 0; i < (int)nb.size(); ++i)
+                    {
+                        if (i == pb) cand.push_back(cust);
+                        cand.push_back(nb[i]);
+                    }
+                    double newCost = routeOrZeroCost(na, w) + tourCost(cand, w);
+                    if (newCost + 1e-12 < oldCost)
+                    {
+                        routes[a] = na;
+                        routes[b] = cand;
+                        loads[a] -= need;
+                        loads[b] += need;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static inline bool swapOnce(vector<vector<int> >& routes, vector<double>& loads,
+                            const vector<double>& dem, double capacity,
+                            const vector<vector<double> >& w)
+{
+    int K = (int)routes.size();
+    for (int a = 0; a < K; ++a)
+    {
+        if (routes[a].empty()) continue;
+        for (int b = a + 1; b < K; ++b)
+        {
+            if (routes[b].empty()) continue;
+            for (int pa = 1; pa + 1 < (int)routes[a].size(); ++pa)
+                for (int pb = 1; pb + 1 < (int)routes[b].size(); ++pb)
+                {
+                    int ca = routes[a][pa], cb = routes[b][pb];
+                    double da = dem[ca - 2], db = dem[cb - 2];
+                    double la = loads[a] - da + db;
+                    double lb = loads[b] - db + da;
+                    if (la > capacity + 1e-9 || lb > capacity + 1e-9) continue;
+                    vector<int> na = routes[a], nb = routes[b];
+                    na[pa] = cb;
+                    nb[pb] = ca;
+                    double oldCost = tourCost(routes[a], w) + tourCost(routes[b], w);
+                    double newCost = tourCost(na, w) + tourCost(nb, w);
+                    if (newCost + 1e-12 < oldCost)
+                    {
+                        routes[a] = na;
+                        routes[b] = nb;
+                        loads[a] = la;
+                        loads[b] = lb;
+                        return true;
+                    }
+                }
+        }
+    }
+    return false;
+}
+
 inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& demand,
                                  int K, double capacity)
 {
@@ -397,8 +597,21 @@ inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& d
     int m = n - 1;
     VRPResult res;
     res.totalCost = numeric_limits<double>::infinity();
-    if (m <= 0) { res.totalCost = 0.0; res.routes.resize(K); res.loads.assign(K, 0.0); return res; }
+    res.status = VRPStatus::HeuristicFailed;
+    res.note = "HEURISTIC_FAILED: savings/local search did not produce a <=K-route solution";
     if (K < 1) throw illegalParameterValue("VRP: K must be >= 1");
+    if (m < 0) throw illegalParameterValue("VRP: invalid number of vertices");
+    if ((int)demand.size() < n + 1)
+        throw illegalParameterValue("VRP: demand array is too short");
+    if (m == 0)
+    {
+        res.totalCost = 0.0;
+        res.routes.resize(K);
+        res.loads.assign(K, 0.0);
+        res.status = VRPStatus::HeuristicFeasible;
+        res.note = "HEURISTIC_FEASIBLE: no customers, empty solution";
+        return res;
+    }
 
     vector<vector<double> > w = weightMatrix(g);
     vector<double> dem(m);
@@ -406,13 +619,23 @@ inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& d
     for (int i = 0; i < m; ++i)
     {
         dem[i] = demand[i + 2];
-        if (dem[i] < 0) throw illegalParameterValue("VRP: negative demand");
+        if (dem[i] < 0.0) throw illegalParameterValue("VRP: negative demand");
+        if (dem[i] > capacity + 1e-9)
+        {
+            res.status = VRPStatus::Infeasible;
+            res.note = "INFEASIBLE: a single customer exceeds vehicle capacity";
+            return res;
+        }
         totalDemand += dem[i];
     }
-    if (totalDemand > K * capacity + 1e-9)
+    if (capacity < 0.0 || totalDemand > K * capacity + 1e-9)
+    {
+        res.status = VRPStatus::Infeasible;
+        res.note = "INFEASIBLE: total demand exceeds K*capacity (proven lower bound)";
         return res;
+    }
 
-    vector<vector<int> > routes(m);      // routes[rid] = ordered customer vertices
+    vector<vector<int> > routes(m);
     vector<double> load(m, 0.0);
     vector<int> routeOf(m);
     vector<char> active(m, 0);
@@ -437,36 +660,31 @@ inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& d
                 sv.push_back(e);
             }
         }
-    // insertion sort descending by saving (m is small enough for heuristic use)
-    for (size_t a = 1; a < sv.size(); ++a)
+    struct SavCmp
     {
-        Sav key = sv[a];
-        size_t b = a;
-        while (b > 0 && sv[b - 1].s < key.s)
+        bool operator()(const Sav& a, const Sav& b) const
         {
-            sv[b] = sv[b - 1];
-            --b;
+            if (a.s != b.s) return a.s > b.s;
+            if (a.i != b.i) return a.i < b.i;
+            return a.j < b.j;
         }
-        sv[b] = key;
-    }
+    };
+    sort(sv.begin(), sv.end(), SavCmp());
 
-    for (size_t k = 0; k < sv.size() && routeCount > K; ++k)
+    // Continue through all positive savings; do not stop merely at K routes.
+    for (size_t k = 0; k < sv.size() && routeCount > 1; ++k)
     {
         int i = sv[k].i, j = sv[k].j;
         int ri = routeOf[i], rj = routeOf[j];
         if (ri == rj) continue;
         if (load[ri] + load[rj] > capacity + 1e-9) continue;
-
         vector<int>& A = routes[ri];
         vector<int>& B = routes[rj];
         bool iAtEnd = (A.back() == i + 2 || A.front() == i + 2);
         bool jAtEnd = (B.back() == j + 2 || B.front() == j + 2);
         if (!iAtEnd || !jAtEnd) continue;
-
-        // orient A so that i is at the back, B so that j is at the front
         if (A.back() != i + 2) reverse(A.begin(), A.end());
         if (B.front() != j + 2) reverse(B.begin(), B.end());
-
         for (size_t t = 0; t < B.size(); ++t)
         {
             int cust = B[t];
@@ -480,11 +698,16 @@ inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& d
     }
 
     if (routeCount > K)
-        return res;                      // cannot fit in K vehicles
+    {
+        res.routes.clear();
+        res.loads.clear();
+        res.status = VRPStatus::HeuristicFailed;
+        res.note = "HEURISTIC_FAILED: this greedy merge order used more than K routes; infeasibility is NOT proven";
+        return res;
+    }
 
-    res.routes.resize(K);
+    res.routes.assign(K, vector<int>());
     res.loads.assign(K, 0.0);
-    double total = 0.0;
     int slot = 0;
     for (int r = 0; r < m; ++r)
     {
@@ -496,10 +719,37 @@ inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& d
         full.push_back(1);
         res.routes[slot] = full;
         res.loads[slot] = load[r];
-        total += tourCost(full, w);
         ++slot;
     }
+
+    // ----- local-search polishing: intra-route 2-opt, inter-route relocate/swap -----
+    for (int k = 0; k < K; ++k)
+        if (!res.routes[k].empty()) polishRoute2Opt(res.routes[k], w);
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        for (int k = 0; k < K; ++k)
+            if (!res.routes[k].empty() && polishRoute2Opt(res.routes[k], w))
+                changed = true;
+        if (relocateOnce(res.routes, res.loads, dem, capacity, w))
+        {
+            changed = true;
+            continue;
+        }
+        if (swapOnce(res.routes, res.loads, dem, capacity, w))
+        {
+            changed = true;
+            continue;
+        }
+    }
+
+    double total = 0.0;
+    for (int k = 0; k < K; ++k)
+        if (!res.routes[k].empty()) total += tourCost(res.routes[k], w);
     res.totalCost = total;
+    res.status = VRPStatus::HeuristicFeasible;
+    res.note = "HEURISTIC_FEASIBLE: enhanced Clarke-Wright + 2-opt + relocate/swap; optimality not guaranteed";
     return res;
 }
 

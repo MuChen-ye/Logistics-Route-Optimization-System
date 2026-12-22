@@ -32,10 +32,10 @@ int main()
     // ---------- build a small weighted undirected graph ----------
     // 4 vertices, edges: (1,2,5) (1,3,2) (2,3,1) (3,4,7)
     arrayWGraph<double> g(4);
-    g.insertEdge(new weightedEdge<double>(1, 2, 5.0));
-    g.insertEdge(new weightedEdge<double>(1, 3, 2.0));
-    g.insertEdge(new weightedEdge<double>(2, 3, 1.0));
-    g.insertEdge(new weightedEdge<double>(3, 4, 7.0));
+    g.insertEdge(1, 2, 5.0);
+    g.insertEdge(1, 3, 2.0);
+    g.insertEdge(2, 3, 1.0);
+    g.insertEdge(3, 4, 7.0);
 
     CHECK(g.numberOfVertices() == 4);
     CHECK(g.numberOfEdges() == 4);
@@ -85,16 +85,16 @@ int main()
     it = g.iterator(4);
     CHECK(it->next() == 0);
     delete it;
-    g.insertEdge(new weightedEdge<double>(3, 4, 7.0));  // put it back
+    g.insertEdge(3, 4, 7.0);  // put it back
 
     // ---------- tryInvalid: bad edge parameters throw ----------
     bool threw = false;
-    try { g.insertEdge(new weightedEdge<double>(5, 1, 1.0)); }
+    try { g.insertEdge(5, 1, 1.0); }
     catch (illegalParameterValue&) { threw = true; }
     CHECK(threw);
 
     threw = false;
-    try { g.insertEdge(new weightedEdge<double>(2, 2, 1.0)); }  // self loop
+    try { g.insertEdge(2, 2, 1.0); }  // self loop
     catch (illegalParameterValue&) { threw = true; }
     CHECK(threw);
 
@@ -109,7 +109,7 @@ int main()
     CHECK(threw);
 
     // ---------- duplicate insert updates weight, e unchanged ----------
-    g.insertEdge(new weightedEdge<double>(2, 1, 9.5));  // same edge (1,2), reversed
+    g.insertEdge(2, 1, 9.5);  // same edge (1,2), reversed
     CHECK(g.numberOfEdges() == 4);
     it = g.iterator(1);
     int to; double ww;
@@ -130,10 +130,10 @@ int main()
 
     // ---------- inherited algorithms from graph<T> ----------
     arrayWGraph<double> h(4);
-    h.insertEdge(new weightedEdge<double>(1, 2, 1.0));
-    h.insertEdge(new weightedEdge<double>(1, 3, 2.0));
-    h.insertEdge(new weightedEdge<double>(2, 3, 3.0));
-    h.insertEdge(new weightedEdge<double>(3, 4, 4.0));
+    h.insertEdge(1, 2, 1.0);
+    h.insertEdge(1, 3, 2.0);
+    h.insertEdge(2, 3, 3.0);
+    h.insertEdge(3, 4, 4.0);
     CHECK(h.connected() == true);
     int comp[8] = {0};
     CHECK(h.labelComponents(comp) == 1);
@@ -154,7 +154,7 @@ int main()
     arrayWGraph<double> c(h);
     CHECK(c.numberOfVertices() == 4 && c.numberOfEdges() == 3);
     CHECK(c.existsEdge(1, 2) && !c.existsEdge(3, 4));
-    c.insertEdge(new weightedEdge<double>(3, 4, 8.0));
+    c.insertEdge(3, 4, 8.0);
     CHECK(h.numberOfEdges() == 3);      // deep copy: h unchanged
     CHECK(c.numberOfEdges() == 4);
 

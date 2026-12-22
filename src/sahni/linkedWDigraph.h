@@ -119,7 +119,7 @@ class linkedWDigraph : public graph<T>
       }
       
       int degree(int theVertex) const
-         {throw undefinedMethod("degree() undefined");}
+         {(void)theVertex; throw undefinedMethod("degree() undefined");}
    
       int outDegree(int theVertex) const
       {// Return out-degree of vertex theVertex.

@@ -15,7 +15,7 @@ static int checks = 0, failures = 0;
 
 static void add(arrayWGraph<int>& g, int u, int v, int w = 1)
 {
-    g.insertEdge(new weightedEdge<int>(u, v, w));
+    g.insertEdge(u, v, w);
 }
 
 int main()
@@ -78,10 +78,10 @@ int main()
 
     // path re-used as weighted graph with double weights
     arrayWGraph<double> wg(3);
-    wg.insertEdge(new weightedEdge<double>(1, 2, 1.5));
-    wg.insertEdge(new weightedEdge<double>(2, 3, 2.5));
+    wg.insertEdge(1, 2, 1.5);
+    wg.insertEdge(2, 3, 2.5);
     CHECK(wg.cycle() == false);
-    wg.insertEdge(new weightedEdge<double>(1, 3, 3.5));
+    wg.insertEdge(1, 3, 3.5);
     CHECK(wg.cycle() == true);
 
     cout << "cycle checks: " << checks << ", failures: " << failures << endl;

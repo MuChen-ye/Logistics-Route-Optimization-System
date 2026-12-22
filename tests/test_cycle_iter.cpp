@@ -1,6 +1,7 @@
 // test_cycle_iter.cpp
-// Verifies graph::cycleIterative(): agrees with recursive cycle() and with a
-// union-find reference on random graphs; handles a long path (n = 5000).
+// Verifies the required graph::cycle() (iterative), cycleIterative() and the
+// optional cycleRecursive() agree with each other and with a union-find
+// reference on random graphs; the required method handles a very long path.
 // Build:
 //   g++ -std=c++11 -O2 -Wall -Wextra -I src -I src/sahni tests/test_cycle_iter.cpp -o build/test_cycle_iter.exe
 
@@ -17,7 +18,7 @@ static int checks = 0, failures = 0;
 
 static void add(arrayWGraph<int>& g, int u, int v)
 {
-    g.insertEdge(new weightedEdge<int>(u, v, 1));
+    g.insertEdge(u, v, 1);
 }
 
 static int dsuFind(int* p, int x)
@@ -32,9 +33,9 @@ int main()
     {
         arrayWGraph<int> t(4);
         add(t, 1, 2); add(t, 2, 3); add(t, 3, 4);
-        CHECK(t.cycle() == false && t.cycleIterative() == false);
+        CHECK(t.cycle() == false && t.cycleIterative() == false && t.cycleRecursive() == false);
         add(t, 1, 4);
-        CHECK(t.cycle() == true && t.cycleIterative() == true);
+        CHECK(t.cycle() == true && t.cycleIterative() == true && t.cycleRecursive() == true);
     }
     {
         arrayWGraph<int> dis(9);
@@ -50,7 +51,7 @@ int main()
         CHECK(single.cycleIterative() == false);
     }
 
-    // random graphs: recursive == iterative == union-find reference
+    // random graphs: required cycle() == cycleIterative() == cycleRecursive() == union-find
     srand(20261221u);
     for (int tc = 0; tc < 100; ++tc)
     {
@@ -73,16 +74,18 @@ int main()
             if (ru == rv) refCycle = true;
             else p[ru] = rv;
         }
-        bool rec = g.cycle();
+        bool rec = g.cycleRecursive();
+        bool req = g.cycle();
         bool it = g.cycleIterative();
         CHECK(rec == refCycle);
+        CHECK(req == refCycle);
         CHECK(it == refCycle);
         delete[] p;
     }
 
-    // long path n = 5000 (iterative version must not depend on recursion depth)
+    // very long path n = 100000: required cycle() must not depend on recursion depth
     {
-        const int n = 5000;
+        const int n = 100000;
         int* u = new int[n];        // n-1 edges + 1 closing edge
         int* v = new int[n];
         int* w = new int[n];
@@ -93,12 +96,14 @@ int main()
         arrayWGraph<int> g(n);
         g.buildFromEdges(n - 1, u, v, w);
         CHECK(g.cycleIterative() == false);
+        CHECK(g.cycle() == false);
         u[n - 1] = 1; v[n - 1] = n; w[n - 1] = 1;
         g.buildFromEdges(n, u, v, w);
         CHECK(g.cycleIterative() == true);
+        CHECK(g.cycle() == true);
         delete[] u; delete[] v; delete[] w;
     }
 
-    cout << "cycleIterative checks: " << checks << ", failures: " << failures << endl;
+    cout << "cycle extended checks: " << checks << ", failures: " << failures << endl;
     return failures == 0 ? 0 : 1;
 }

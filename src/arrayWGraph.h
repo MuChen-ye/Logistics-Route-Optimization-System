@@ -4,8 +4,12 @@
 // kept in one flat Arc array, grouped by source vertex; start[v] / count[v]
 // tell where the entries of vertex v begin and how many there are.
 //
-// insertEdge / eraseEdge rebuild the flat array from the edge list, so each
-// update costs O(n + e).  This is the price of the compact static layout.
+// Topology edits (new edge / erased edge) mark the flat adjacency arrays
+// dirty; the first subsequent read rebuilds them once in O(n + e).  A pure
+// weight update of an existing edge is cheaper: when the cache is clean the
+// two cached Arc weights are refreshed in place, with no rebuild at all.
+// An eager policy is available through setLazyRebuild(false) for workloads
+// that alternate topology edits and reads and prefer predictable latency.
 
 #ifndef arrayWGraph_
 #define arrayWGraph_
@@ -46,6 +50,8 @@ protected:
     int* count;               // count[v] = number of arcs of v    (size n + 2)
     mutable bool dirty;       // true: edits happened, arcs/start/count stale
     int rebuildCount;         // how many times rebuild() actually ran
+    bool lazyRebuild;         // true (default): defer rebuild; false: rebuild on every topology edit
+    unsigned long long structureVersion; // bumped on topology changes; guards live iterators
 
     void ensureBuilt() const
     {// Make arcs/start/count consistent with edges[] on demand.
@@ -54,6 +60,38 @@ protected:
             arrayWGraph<T>* self = const_cast<arrayWGraph<T>*>(this);
             self->rebuild();
         }
+    }
+
+    // Record that adjacency topology changed.  Live iterators carry the old
+    // version and will throw logic_error instead of following freed memory.
+    void invalidateStructure()
+    {
+        dirty = true;
+        ++structureVersion;
+        if (!lazyRebuild)
+            rebuild();
+    }
+
+    // Weight-only update of an existing edge.  If the cache is clean the two
+    // Arc copies are patched in place (O(deg(u)+deg(v)), no rebuild and no
+    // iterator invalidation).  If it is already dirty, edges[] alone is the
+    // source of truth and the next rebuild will copy the new weight.
+    void refreshArcWeights(int a, int b, const T& w)
+    {
+        if (dirty)
+            return;
+        for (int k = start[a]; k < start[a] + count[a]; ++k)
+            if (arcs[k].to == b)
+            {
+                arcs[k].weight = w;
+                break;
+            }
+        for (int k = start[b]; k < start[b] + count[b]; ++k)
+            if (arcs[k].to == a)
+            {
+                arcs[k].weight = w;
+                break;
+            }
     }
 
     void checkVertex(int v) const
@@ -176,11 +214,12 @@ protected:
         }
         dirty = true;
         rebuildCount = 0;
+        lazyRebuild = other.lazyRebuild;
         rebuild();
     }
 
 public:
-    arrayWGraph(int numberOfVertices = 0)
+    arrayWGraph(int numberOfVertices = 0, bool useLazyRebuild = true)
     {
         if (numberOfVertices < 0)
             throw illegalParameterValue("number of vertices must be >= 0");
@@ -199,11 +238,14 @@ public:
         }
         dirty = false;
         rebuildCount = 0;
+        lazyRebuild = useLazyRebuild;
+        structureVersion = 0;
     }
 
     arrayWGraph(const arrayWGraph<T>& other)
     {
         edges = NULL; arcs = NULL; start = NULL; count = NULL;
+        structureVersion = 0;
         copyFrom(other);
     }
 
@@ -211,6 +253,7 @@ public:
     {
         if (this != &other)
         {
+            ++structureVersion;
             release();
             copyFrom(other);
         }
@@ -241,7 +284,10 @@ public:
 
     void insertEdge(edge<T>* theEdge)
     {// Insert an undirected weighted edge (v1, v2, w).
-     // If it already exists, its weight is updated.
+     // If it already exists, its weight is updated.  A weight-only update of a
+     // clean graph patches the two cached Arc entries directly and does not
+     // rebuild or invalidate iterators.  Adding a new edge changes topology:
+     // increment version and either rebuild now (eager) or on next read (lazy).
         int v1 = theEdge->vertex1();
         int v2 = theEdge->vertex2();
         checkAllowedEdge(v1, v2);
@@ -253,7 +299,8 @@ public:
         int idx = findEdge(a, b);
         if (idx >= 0)
         {
-            edges[idx].weight = w;        // update weight only; e unchanged
+            edges[idx].weight = w;        // update weight only; e and topology unchanged
+            refreshArcWeights(a, b, w);
         }
         else
         {
@@ -262,8 +309,19 @@ public:
             edges[e].v = b;
             edges[e].weight = w;
             ++e;
+            invalidateStructure();
         }
-        dirty = true;                 // lazy rebuild: done on first query/flush()
+    }
+
+    // Convenience overload for project code: avoids owning/leaking a heap
+    // edge object at every call site.  The official graph<T> pointer overload
+    // above is retained for polymorphism; like the textbook classes it reads
+    // the argument and does NOT take ownership, so callers using "new" must
+    // delete the edge themselves.  Prefer this overload or a stack object.
+    void insertEdge(int v1, int v2, const T& w)
+    {
+        weightedEdge<T> e(v1, v2, w);
+        insertEdge(&e);
     }
 
     void eraseEdge(int i, int j)
@@ -276,7 +334,7 @@ public:
         if (idx < 0)
             return;
         edges[idx] = edges[--e];
-        dirty = true;
+        invalidateStructure();
     }
 
     int degree(int theVertex) const
@@ -299,37 +357,47 @@ public:
     class myIterator : public vertexIterator<T>
     {
     public:
-        myIterator(const Arc* theArcs, int theCur, int theEnd)
-            : arcs(theArcs), cur(theCur), end(theEnd) {}
+        myIterator(const arrayWGraph<T>& theGraph, int theCur, int theEnd)
+            : g(theGraph), version(theGraph.structureVersion), cur(theCur), end(theEnd) {}
 
         ~myIterator() {}
 
         int next()
         {// Return next adjacent vertex, or 0 when there is none.
+            checkValid();
             if (cur >= end)
                 return 0;
-            return arcs[cur++].to;
+            return g.arcs[cur++].to;
         }
 
         int next(T& theWeight)
         {// Return next adjacent vertex and its edge weight; 0 when done.
+            checkValid();
             if (cur >= end)
                 return 0;
-            theWeight = arcs[cur].weight;
-            return arcs[cur++].to;
+            theWeight = g.arcs[cur].weight;
+            return g.arcs[cur++].to;
         }
 
     protected:
-        const Arc* arcs;
+        const arrayWGraph<T>& g;
+        unsigned long long version;
         int cur;
         int end;
+
+        void checkValid() const
+        {// A topology edit invalidates iterators into the old arcs[] snapshot.
+         // Throw a deterministic error instead of dereferencing freed memory.
+            if (version != g.structureVersion)
+                throw std::logic_error("arrayWGraph iterator invalidated by a topology change");
+        }
     };
 
     vertexIterator<T>* iterator(int theVertex)
     {
         checkVertex(theVertex);
         ensureBuilt();
-        return new myIterator(arcs, start[theVertex],
+        return new myIterator(*this, start[theVertex],
                               start[theVertex] + count[theVertex]);
     }
 
@@ -363,10 +431,22 @@ public:
 
     int rebuildsDone() const { return rebuildCount; }
 
+    bool lazyRebuildEnabled() const { return lazyRebuild; }
+
+    // Switch rebuild policy.  Eager mode makes every topology edit rebuild
+    // immediately, giving predictable per-operation latency for alternating
+    // write/read workloads.  Turning lazy mode off flushes any pending edit.
+    void setLazyRebuild(bool enable)
+    {
+        lazyRebuild = enable;
+        if (!lazyRebuild)
+            ensureBuilt();
+    }
+
     void clear()
     {// Delete all edges.
         e = 0;
-        dirty = true;
+        invalidateStructure();
     }
 
     void buildFromEdges(int cnt, const int* u, const int* v, const T* w)
@@ -399,7 +479,7 @@ public:
                 ++e;
             }
         }
-        dirty = true;
+        invalidateStructure();
     }
 };
 

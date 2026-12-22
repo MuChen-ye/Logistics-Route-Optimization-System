@@ -128,13 +128,27 @@ class graph
       }
 
       bool cycle()
-      {// Return true iff this undirected graph contains a cycle.
-       // DFS with a parent pointer: a visited neighbour that is not the
-       // parent of the current vertex closes a cycle.  All components are
-       // examined.  Time O(n + e), extra space O(n) (visited + recursion).
+      {// Required public cycle predicate for undirected graphs.
+       // The required method is deliberately iterative: a chain of n
+       // vertices would otherwise recurse O(n) deep and may overflow the
+       // call stack.  It delegates to cycleIterative(); see that method
+       // for the explicit frame-stack algorithm and proof outline.
          if (directed())
             throw undefinedMethod
             ("graph::cycle() not defined for directed graphs");
+         return cycleIterative();
+      }
+
+      bool cycleRecursive()
+      {// Teaching/reference recursive version, kept for comparison with
+       // cycleIterative().  DFS with a parent pointer: a visited neighbour
+       // that is not the parent of the current vertex closes a cycle.
+       // All components are examined.  Time O(n + e), extra space O(n),
+       // but recursion depth can be O(n); use cycle()/cycleIterative() on
+       // long chains.
+         if (directed())
+            throw undefinedMethod
+            ("graph::cycleRecursive() not defined for directed graphs");
          int n = numberOfVertices();
          if (n <= 0)
             return false;
@@ -150,7 +164,7 @@ class graph
       }
 
       bool cycleIterative()
-      {// Iterative DFS version of cycle(): avoids recursion depth O(n).
+      {// Iterative DFS implementation of graph::cycle().
        // A frame stack holds (vertex, parent, active iterator).  Each arc is
        // examined once, so time O(n + e); space O(n) for the frame stack.
          if (directed())

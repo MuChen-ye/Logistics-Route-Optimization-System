@@ -135,7 +135,8 @@ int main()
         double tV = msSince(t0);
 
         cout << "== VRP (n=10: depot 1 + 9 customers), K=3, Q=50 ==" << endl;
-        cout << "totalCost=" << v.totalCost << " ms=" << tV << endl;
+        cout << "totalCost=" << v.totalCost << " ms=" << tV
+             << " status=" << vrpStatusName(v.status) << endl;
         for (size_t k = 0; k < v.routes.size(); ++k)
         {
             cout << "vehicle " << (k + 1) << " load=" << setprecision(0) << v.loads[k]
@@ -148,8 +149,11 @@ int main()
         Clock::time_point t1 = Clock::now();
         VRPResult hv = solveVRPSavings(g, dem, 3, 50.0);
         double tS = msSince(t1);
-        cout << "Savings heuristic: totalCost=" << hv.totalCost << " ms=" << tS
-             << " gap=" << (hv.totalCost - v.totalCost) / v.totalCost * 100.0 << "%" << endl;
+        cout << "Savings+2opt+relocate/swap: totalCost=" << hv.totalCost << " ms=" << tS
+             << " status=" << vrpStatusName(hv.status);
+        if (hv.hasSolution() && v.hasSolution() && v.totalCost > 0.0)
+            cout << " gap=" << (hv.totalCost - v.totalCost) / v.totalCost * 100.0 << "%";
+        cout << endl;
         for (size_t k = 0; k < hv.routes.size(); ++k)
         {
             if (hv.routes[k].empty()) continue;
@@ -176,7 +180,12 @@ int main()
         double tS = msSince(t0);
         cout << "== VRP large (n=31: depot 1 + 30 customers), K=4, Q=100 ==" << endl;
         cout << "totalDemand=" << totalDemand << " totalCost=" << hv.totalCost
-             << " ms=" << tS << endl;
+             << " ms=" << tS << " status=" << vrpStatusName(hv.status) << endl;
+        if (!hv.hasSolution())
+        {
+            cout << "note: " << hv.note << endl;
+            cout << endl;
+        }
         int used = 0;
         for (size_t k = 0; k < hv.routes.size(); ++k)
         {

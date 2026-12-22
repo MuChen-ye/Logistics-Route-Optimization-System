@@ -153,6 +153,7 @@ int main()
         VRPResult v = solveVRP(g, dem, 2, 12.0);
         CHECK(closeTo(v.totalCost, 8.0));
         CHECK(v.routes.size() == 2);
+        CHECK(v.status == VRPStatus::ExactOptimal && v.isExact() && v.hasSolution());
         double sumLoad = 0.0;
         int visited = 0;
         vector<int> seen(5, 0);
@@ -178,6 +179,7 @@ int main()
         // infeasible: K=1, cap=12 (total demand 18)
         VRPResult inf = solveVRP(g, dem, 1, 12.0);
         CHECK(std::isinf(inf.totalCost));
+        CHECK(inf.status == VRPStatus::Infeasible && !inf.hasSolution());
 
         // K=1 with large capacity == TSP
         VRPResult one = solveVRP(g, dem, 1, 1000.0);
@@ -197,6 +199,7 @@ int main()
         VRPResult v = solveVRP(g, dem, 3, 50.0);
         CHECK(!std::isinf(v.totalCost));
         CHECK(v.routes.size() == 3);
+        CHECK(v.status == VRPStatus::ExactOptimal && v.isExact() && v.hasSolution());
         double sumLoad = 0.0;
         vector<int> seen(11, 0);
         vector<vector<double> > w = weightMatrix(g);
@@ -233,6 +236,17 @@ int main()
         VRPResult v = solveVRPSavings(g, dem, 2, 12.0);
         CHECK(closeTo(v.totalCost, 8.0));
         CHECK(v.routes.size() == 2);
+        CHECK(v.status == VRPStatus::HeuristicFeasible && v.hasSolution() && !v.isExact());
+        // With capacity 20 all three customers fit one vehicle.  A full savings
+        // implementation must keep merging past routeCount<=K (using fewer than
+        // K vehicles is legal) and find the single-route cost 6, not stop at 2 routes.
+        VRPResult collapsed = solveVRPSavings(g, dem, 2, 20.0);
+        CHECK(collapsed.status == VRPStatus::HeuristicFeasible && collapsed.hasSolution());
+        CHECK(closeTo(collapsed.totalCost, 6.0));
+        int nonEmptyRoutes = 0;
+        for (size_t k = 0; k < collapsed.routes.size(); ++k)
+            if (!collapsed.routes[k].empty()) ++nonEmptyRoutes;
+        CHECK(nonEmptyRoutes == 1);
     }
     {
         vector<Point> pts = makeRandomPoints(10, 20261223u);
@@ -245,6 +259,7 @@ int main()
         VRPResult hv = solveVRPSavings(g, dem, 3, 50.0);
         CHECK(!std::isinf(hv.totalCost));
         CHECK(hv.totalCost + 1e-9 >= ex.totalCost);
+        CHECK(hv.status == VRPStatus::HeuristicFeasible && hv.hasSolution() && !hv.isExact());
         int visited = 0; double sumLoad = 0.0;
         vector<int> seen(11, 0);
         for (size_t k = 0; k < hv.routes.size(); ++k)
@@ -264,6 +279,17 @@ int main()
         CHECK(visited == 9);
         for (int c = 2; c <= 10; ++c) CHECK(seen[c] == 1);
         CHECK(closeTo(sumLoad, 129.0));
+        // The returned heuristic is polished to local optimality in all built-in neighborhoods.
+        vector<vector<double> > hw = weightMatrix(g);
+        vector<vector<int> > copyRoutes = hv.routes;
+        vector<double> copyLoads = hv.loads;
+        vector<double> demInternal(10);
+        for (int i = 0; i < 9; ++i) demInternal[i] = dem[i + 2];
+        for (size_t k = 0; k < copyRoutes.size(); ++k)
+            if (!copyRoutes[k].empty())
+                CHECK(polishRoute2Opt(copyRoutes[k], hw) == false);
+        CHECK(relocateOnce(copyRoutes, copyLoads, demInternal, 50.0, hw) == false);
+        CHECK(swapOnce(copyRoutes, copyLoads, demInternal, 50.0, hw) == false);
     }
     // larger instance: 1 depot + 30 customers, K=4, Q=100
     {
@@ -276,6 +302,7 @@ int main()
         for (int c = 2; c <= 31; ++c) { dem[c] = 5 + rand() % 16; totalDemand += dem[c]; }
         VRPResult hv = solveVRPSavings(g, dem, 4, 100.0);
         CHECK(!std::isinf(hv.totalCost));
+        CHECK(hv.status == VRPStatus::HeuristicFeasible && hv.hasSolution() && !hv.isExact());
         int usedVeh = 0; int visited = 0; double sumLoad = 0.0;
         vector<int> seen(32, 0);
         for (size_t k = 0; k < hv.routes.size(); ++k)
@@ -297,6 +324,55 @@ int main()
         CHECK(visited == 30);
         for (int c = 2; c <= 31; ++c) CHECK(seen[c] == 1);
         CHECK(closeTo(sumLoad, totalDemand));
+        CHECK(hv.totalCost <= 798.186 + 1e-6);   // not worse than the old pure-savings baseline
+    }
+
+    // ---------- status semantics: heuristic failure is NOT infeasibility ----------
+    {
+        // Total demand 40 <= K*Q = 42 and an exact solution of cost 38.153... exists,
+        // but this greedy merge order cannot pack the customers into K=2 routes.
+        vector<Point> pts;
+        double xx[8] = {0, 0.9, 2.4, 6.6, 5.8, 4.3, 6.5, 0.4};
+        double yy[8] = {3.1, 8.8, 6.9, 3.5, 0.3, 3.7, 4.9, 6.4};
+        for (int i = 0; i < 8; ++i) pts.push_back(Point{xx[i], yy[i]});
+        arrayWGraph<double> g(8);
+        buildGraphFromPoints(g, pts);
+        double dd[7] = {3, 5, 9, 8, 8, 5, 2};
+        vector<double> dem(9, 0.0);
+        for (int i = 0; i < 7; ++i) dem[i + 2] = dd[i];
+        VRPResult ex = solveVRP(g, dem, 2, 21.0);
+        CHECK(ex.status == VRPStatus::ExactOptimal && ex.hasSolution() && std::isfinite(ex.totalCost));
+        VRPResult hv = solveVRPSavings(g, dem, 2, 21.0);
+        CHECK(hv.status == VRPStatus::HeuristicFailed);
+        CHECK(!hv.hasSolution() && std::isinf(hv.totalCost));
+        CHECK(hv.note.find("NOT proven") != string::npos);
+    }
+
+    // ---------- exact CVRP worst-size guard: m=14 customers, K=4 ----------
+    {
+        const int m14 = 14;
+        vector<Point> pts = makeRandomPoints(m14 + 1, 20261230u);
+        arrayWGraph<double> g(m14 + 1);
+        buildGraphFromPoints(g, pts);
+        vector<double> dem(m14 + 2, 0.0);
+        for (int c = 2; c <= m14 + 1; ++c) dem[c] = 1.0;
+        VRPResult v = solveVRP(g, dem, 4, 14.0);   // every customer subset fits one vehicle
+        CHECK(v.status == VRPStatus::ExactOptimal && v.isExact() && v.hasSolution());
+        CHECK(v.routes.size() == 4 && std::isfinite(v.totalCost) && v.totalCost > 0.0);
+        int used = 0; double loadSum = 0.0; vector<int> seen(m14 + 2, 0);
+        for (size_t k = 0; k < v.routes.size(); ++k)
+        {
+            loadSum += v.loads[k];
+            CHECK(v.loads[k] <= 14.0 + 1e-9);
+            if (!v.routes[k].empty())
+            {
+                ++used;
+                CHECK(v.routes[k].front() == 1 && v.routes[k].back() == 1);
+                for (size_t i = 1; i + 1 < v.routes[k].size(); ++i) seen[v.routes[k][i]]++;
+            }
+        }
+        CHECK(used <= 4 && closeTo(loadSum, 14.0));
+        for (int c = 2; c <= 15; ++c) CHECK(seen[c] == 1);
     }
 
     cout << "logistics checks: " << checks << ", failures: " << failures << endl;

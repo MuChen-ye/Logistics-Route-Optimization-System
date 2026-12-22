@@ -94,7 +94,10 @@ static Row runOn(G& g, const vector<E>& es, const vector<pair<int, int> >& qs)
 
     Clock::time_point t0 = Clock::now();
     for (size_t i = 0; i < es.size(); ++i)
-        g.insertEdge(new weightedEdge<double>(es[i].u, es[i].v, es[i].w));
+    {
+        weightedEdge<double> e(es[i].u, es[i].v, es[i].w);
+        g.insertEdge(&e);              // stack object: no heap ownership leak
+    }
     r.build_ms = msSince(t0);
 
     long long hit = 0;
@@ -161,8 +164,9 @@ int main()
         Clock::time_point te0 = Clock::now();
         for (size_t i = 0; i < es.size(); ++i)
         {
-            gae.insertEdge(new weightedEdge<double>(es[i].u, es[i].v, es[i].w));
-            gae.flush();                       // emulate eager rebuild after every insert
+            weightedEdge<double> e(es[i].u, es[i].v, es[i].w);
+            gae.insertEdge(&e);
+            gae.flush();                       // explicit rebuild after every insert (baseline)
         }
         double eagerMs = msSince(te0);
 
