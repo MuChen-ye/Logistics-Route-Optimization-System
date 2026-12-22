@@ -106,6 +106,9 @@ class graph
             throw undefinedMethod
             ("graph::connected() not defined for directed graphs");
    
+         // 【本项目修补说明】原官方实现在此直接 new int[n+1] 并 dfs(1,...)：
+         // (1) new int[] 未初始化，reach内容随机导致结果不稳定；(2) n==0时访问顶点1越界。
+         // 修补：空图按图论惯例视为连通直接返回true；下面显式清零reach并最终释放。
          int n = numberOfVertices();
          if (n <= 0)
             return true;             // empty graph is conventionally connected
@@ -129,6 +132,19 @@ class graph
          return ok;
       }
 
+      // ==================== 【本项目新增】无向图判环：规定公有方法 ====================
+      // 功能：判断无向图（允许不连通、允许空图/单点）是否含至少一个环。
+      // 为什么规定方法做成迭代而不是递归：
+      //   递归DFS在n个顶点的长链上调用栈深度可达O(n)，n很大时可能栈溢出；
+      //   题目要求具有稳健的正确性/复杂度保证，所以公有cycle()直接委托显式帧栈版
+      //   cycleIterative()，递归版仅保留为cycleRecursive()教学对照。
+      // 判定依据（细节与证明见cycleIterative及报告1.4.3）：
+      //   对无向图做DFS，记录visited与每个顶点的父节点；扫描u的邻边时若遇到
+      //   “已访问且v!=u的父节点”，则存在一条非树回边(u,v)，它和DFS树上u到v的路径
+      //   构成环。无向图每条边存两个方向，必须排除回到父节点的树边反向，否则误报。
+      //   有向图不适用此无向父节点规则，故directed()为真抛undefinedMethod。
+      // 时间复杂度 O(n+e)（每顶点/每条邻接项只扫描一次）；额外空间 O(n)（visited+帧数组），
+      //   不依赖系统调用栈深度。返回true当且仅当存在环。
       bool cycle()
       {// Required public cycle predicate for undirected graphs.
        // The required method is deliberately iterative: a chain of n
@@ -141,6 +157,11 @@ class graph
          return cycleIterative();
       }
 
+      // 【本项目新增】递归参考版：仅作教学对照/随机对拍基准，不是规定入口。
+      // 与迭代版做完全相同的DFS与父节点判断，但由系统递归调用栈保存(u,parent,下一邻点)。
+      // 外层for对每个未访问顶点起一次DFS，保证不连通图各分量都检查；found后提前结束。
+      // 复杂度：时间O(n+e)、空间O(n)（visited+递归栈）；最坏路径链深度O(n)可能栈溢出。
+      // 因此生产/规定调用用cycle()，本函数只建议在n较小或原理演示时使用。
       bool cycleRecursive()
       {// Teaching/reference recursive version, kept for comparison with
        // cycleIterative().  DFS with a parent pointer: a visited neighbour
@@ -165,6 +186,28 @@ class graph
          return found;
       }
 
+      // 【本项目新增】显式帧栈迭代DFS判环（规定cycle()的实际算法）。
+      // 用程序员管理的数组模拟系统递归栈，每个栈帧包含：
+      //   stV[top]     当前顶点 u
+      //   stParent[top]到达u的父顶点（根为0，用于排除树边的反向误判）
+      //   stIt[top]    指向u尚未扫描完的邻接迭代器（从iterator(u)创建）
+      // 算法流程：
+      //   1) directed()为真抛undefinedMethod；n<=0空图无环返回false。
+      //   2) visited[0..n]初始false；stV/stParent/stIt长度为n+1，栈最大深度不超过n。
+      //   3) 外层s=1..n找每个尚未访问的顶点作为新DFS树根：visited[s]=true，
+      //      压入帧(s,0,iterator(s))，top=1。外层保证处理所有连通分量。
+      //   4) 内层while top>0且未找到环：
+      //        u=stV[top-1], parent=stParent[top-1]，取该帧迭代器下一个邻点v。
+      //        - v==0：u的邻接表耗尽，delete该帧迭代器，弹栈top--，回溯父帧；
+      //        - v未访问：v是u的树孩子，visited[v]=true，压入帧(v,u,iterator(v))，top++；
+      //        - v已访问且v!=parent：u到v遇到非树回边，在无向图中必形成环，found=true。
+      //        （若v==parent说明只是无向边v->u的反向，树边不能算环，跳过继续。）
+      //   5) 找到环或当前分量DFS结束后，把栈中仍打开的迭代器逐个delete防止泄漏；
+      //      found=true时外层循环因条件停止，不再访问其他分量。
+      //   6) 统一delete[] stV/stParent/stIt/visited，返回found。
+      // 复杂度：每个顶点恰入栈一次，每个iterator每邻接项next一次，总邻接项2e，
+      //   故时间O(n+e)；visited与三个帧数组各O(n)，额外空间O(n)，不占系统递归栈。
+      // 正确性：与递归DFS扫描次序/父节点规则等价；返回true当且仅当无向图有环。
       bool cycleIterative()
       {// Iterative DFS implementation of graph::cycle().
        // A frame stack holds (vertex, parent, active iterator).  Each arc is
@@ -182,11 +225,13 @@ class graph
          int* stParent = new int[n + 1];
          vertexIterator<T>** stIt = new vertexIterator<T>*[n + 1];
          bool found = false;
+         // 外层按编号枚举每个未访问顶点作为新DFS树根，覆盖非连通图所有分量。
          for (int s = 1; s <= n && !found; ++s)
          {
             if (visited[s])
                continue;
             int top = 0;
+            // 根帧：父节点0（不存在，任何已访问邻点都不会等于它）；创建根迭代器。
             visited[s] = true;
             stV[top] = s;
             stParent[top] = 0;
@@ -196,15 +241,17 @@ class graph
             {
                int u = stV[top - 1];
                int parent = stParent[top - 1];
+               // 只看当前帧迭代器的下一个邻点；next()返回0表示u的邻接项已耗尽。
                int v = stIt[top - 1]->next();
                if (v == 0)
                {
-                  delete stIt[top - 1];
-                  --top;
+                  delete stIt[top - 1];  // 帧结束必须先释放该顶点迭代器防泄漏
+                  --top;                 // 回溯到父顶点帧
                   continue;
                }
                if (!visited[v])
                {
+                  // 发现未访问邻点：树边u->v，v入栈成为新的栈顶帧，父节点为u。
                   visited[v] = true;
                   stV[top] = v;
                   stParent[top] = u;
@@ -213,9 +260,11 @@ class graph
                }
                else if (v != parent)
                {
+                  // 已访问且不是父节点：无向图中是回边（祖先/已完成子孙），成环。
                   found = true;
                }
             }
+            // 无论正常弹空还是因found提前退出，都把本分量栈里未释放的迭代器清掉。
             while (top > 0)
                delete stIt[--top];
          }
@@ -511,6 +560,13 @@ class graph
       static int* bin;   // pointer to first node in bin
       static binNode* node;
 
+      // 【本项目新增】递归辅助：仅供cycleRecursive调用。
+      // 进入时标记visited[u]=true并创建u的迭代器；逐个取邻点v：
+      //   - v未访问：v是树孩子，递归rCycle(v,u,visited)，若子树找到环立即break；
+      //   - v已访问且v!=parent：回边成环，found=true并break；
+      //   - v==parent：这是树边u->parent的反向，跳过。
+      // 提前返回前必须delete iu；递归每层各建一个迭代器，最坏同时O(n)个+调用栈O(n)。
+      // 返回true表示从u可达的DFS子树中发现环；返回false则本子树为树无环。
       bool rCycle(int u, int parent, bool visited[])
       {// Recursive DFS helper for cycle(): u is current vertex,
        // parent is the vertex we came from (0 for a DFS root).

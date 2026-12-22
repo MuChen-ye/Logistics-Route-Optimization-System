@@ -1,10 +1,16 @@
-// test_cycle_iter.cpp
-// Verifies the required graph::cycle() (iterative), cycleIterative() and the
-// optional cycleRecursive() agree with each other and with a union-find
-// reference on random graphs; the required method handles a very long path.
-// Build:
-//   g++ -std=c++11 -O2 -Wall -Wextra -I src -I src/sahni tests/test_cycle_iter.cpp -o build/test_cycle_iter.exe
-
+/**
+ * @file test_cycle_iter.cpp
+ * @brief 判环迭代实现、递归对照与并查集参考的随机对拍/长链压力测试（310项断言）
+ *
+ * 测试思路：
+ *   - 固定小用例分别检查规定cycle()、迭代cycleIterative()、递归cycleRecursive()；
+ *   - 随机生成多组无向图，用并查集(DSU)独立求“加入某边时两端是否已连通”作为环的参考；
+ *     三个判环入口都应等于参考值。四方法独立实现交叉验证比只看手工用例更能发现漏分量、
+ *     父节点误判、重复扫描等问题；有向图调用应抛undefinedMethod；
+ *   - 超长路径n=100000：先建树（无环）验证规定cycle()/迭代版不依赖系统递归栈、稳定返回false；
+ *     再加闭合边返回true。递归版在如此深链上可能栈溢出，因此不用于长链压力。
+ * CHECK计数与退出码机制同其他测试；随机种子固定可复现。
+ */
 #include <iostream>
 #include <cstdlib>
 #include "arrayWGraph.h"
@@ -16,11 +22,14 @@ static int checks = 0, failures = 0;
     do { ++checks; if (!(cond)) { ++failures; \
         cout << "FAIL line " << __LINE__ << ": " #cond << endl; } } while (0)
 
+// 插入单位权值边的测试小助手（使用无堆分配的insertEdge(u,v,w)）。
 static void add(arrayWGraph<int>& g, int u, int v)
 {
     g.insertEdge(u, v, 1);
 }
 
+// 并查集参考实现：路径压缩查找代表元。构建随机图时每条边(u,v)加入前若find(u)==find(v)
+// 则说明两端已通过之前的边连通，新边会闭合一个环；否则合并两集合。据此得到独立参考标签。
 static int dsuFind(int* p, int x)
 {
     while (p[x] != x) { p[x] = p[p[x]]; x = p[x]; }

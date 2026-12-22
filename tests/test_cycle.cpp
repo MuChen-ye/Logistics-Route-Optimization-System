@@ -1,8 +1,12 @@
-// test_cycle.cpp
-// Unit tests for graph<T>::cycle() (B's deliverable, built on arrayWGraph).
-// Build:
-//   g++ -std=c++11 -I src -I src/sahni tests/test_cycle.cpp -o build/test_cycle.exe
-
+/**
+ * @file test_cycle.cpp
+ * @brief 规定方法 graph<T>::cycle() 的基础功能测试（16项断言）
+ *
+ * 思路：覆盖无向图判环的典型结构与边界——空图、单点、路径/树/森林（应无环），
+ * 加一条闭合边、三角形、星形加弦、非连通图中仅一个分量有环、完全图K4、带double权值图。
+ * 每个用例同时验证正反结果，能发现“总返回true/false”“漏分量”“父边误判”等错误；
+ * 更充分的随机对拍与超长链测试在test_cycle_iter.cpp。
+ */
 #include <iostream>
 #include "arrayWGraph.h"
 
@@ -13,6 +17,7 @@ static int checks = 0, failures = 0;
     do { ++checks; if (!(cond)) { ++failures; \
         cout << "FAIL line " << __LINE__ << ": " #cond << endl; } } while (0)
 
+// 测试辅助：向arrayWGraph<int>插入一条边，默认权值1；底层走项目零堆分配便捷重载。
 static void add(arrayWGraph<int>& g, int u, int v, int w = 1)
 {
     g.insertEdge(u, v, w);

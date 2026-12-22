@@ -1,8 +1,24 @@
-// test_logistics.cpp
-// Unit tests for src/logistics.h (build graph from points, TSP DP / brute / NN+2opt, CVRP).
-// Build:
-//   g++ -std=c++11 -I src -I src/sahni tests/test_logistics.cpp -o build/test_logistics.exe
-
+/**
+ * @file test_logistics.cpp
+ * @brief 物流算法库单元测试（200项断言）：TSP精确/启发式、精确/启发式CVRP、状态与下界
+ *
+ * ================================ 测试设计思路 ================================
+ * 1) 结构与合法性检查：validTour确认TSP回路长度、首尾仓库、每个客户恰好一次；
+ *    随机坐标由固定种子生成，保证可复现。closeTo用1e-9比较费用。
+ * 2) TSP：小规模暴力枚举作为独立基准对拍Held-Karp；已知线性算例校验精确值；
+ *    多起点启发式检查费用>=精确最优、路线合法，并断言结果为2-opt与Or-opt局部最优；
+ *    边界包括n=0/1、m>18拒绝、非完全图抛异常。
+ * 3) 精确CVRP：直线小例手算最优8；需求/容量边界含不可行、零需求极小容量溢出回归；
+ *    随机小实例用文件内独立暴力oracle bruteVRP逐项枚举车辆分配和组内全排列对拍；
+ *    所有可行解检查路线、载重、客户覆盖；m=16规模护卫检查能完成且状态/路线正确。
+ * 4) 启发式CVRP：直线例验证会继续合并到少于K辆；n10/n31核验所有客户一次、容量、总成本重算、
+ *    不劣于旧基准；直接调用polish/relocate/swap/twoOptStar检查达到相应邻域局部最优；
+ *    参数化多起点统计startsTried/startsFeasible/ilsRounds；下界lowerBound<=精确值/启发式值。
+ * 5) 状态语义：构造经典λ=1失败但多起点可救回的实例；构造所有起点失败但精确最优存在
+ *    43.8866的更难实例，断言返回HeuristicFailed且∞而非Infeasible，note注明不证明不可行。
+ *    数学不可行（超总容量等）必须返回Infeasible。
+ * 6) 所有断言用CHECK计数，失败打印行号，main返回非0当且仅当failures>0。
+ */
 #include <iostream>
 #include <vector>
 #include <cmath>
@@ -16,8 +32,11 @@ static int checks = 0, failures = 0;
     do { ++checks; if (!(cond)) { ++failures; \
         cout << "FAIL line " << __LINE__ << ": " #cond << endl; } } while (0)
 
+// 浮点近似比较：绝对容差1e-9（输入坐标/费用在数百量级，足够严格且容忍累加顺序误差）。
 static bool closeTo(double a, double b) { return fabs(a - b) < 1e-9; }
 
+// 校验一条TSP闭合回路：长度应为n+1；首尾均为仓库1；每个顶点1..n恰好出现一次于序列内部。
+// 用于所有TSP启发式/精确解，确保返回的不是缺客户/重复客户的非法排列。
 static bool validTour(const vector<int>& tour, int n)
 {
     if ((int)tour.size() != n + 1) return false;
@@ -34,6 +53,7 @@ static bool validTour(const vector<int>& tour, int n)
     return true;
 }
 
+// 测试输入生成：固定seed的srand/rand构造n个坐标，范围[0,99.9]两位小数，保持可复现。
 static vector<Point> makeRandomPoints(int n, unsigned seed)
 {
     srand(seed);
@@ -48,7 +68,13 @@ static vector<Point> makeRandomPoints(int n, unsigned seed)
     return pts;
 }
 
-// Independent tiny-instance oracle used only by tests: enumerate every
+// ===================== 独立暴力CVRP oracle（仅测试用） =====================
+// 为了独立验证集合划分DP，不复用被测的Held-Karp/划分DP，而是在极小规模直接暴力：
+//   - 枚举每个客户分给K辆有标号车之一（递归分配，超容量剪枝）；
+//   - 对每辆车内的客户组枚举所有访问排列，计算最短出仓库-访问-回仓库费用；
+//   - 所有分组费用相加，取最小值。这样得到的oracle=数学精确最优（可能∞无可行分配）。
+// 仅用于m=5/6的小随机实例，指数级但可接受；与生产solveVRP实现完全独立。
+//
 // assignment to K labeled vehicles and every visiting order inside each route.
 static double bruteRouteCost(const vector<int>& customers, const vector<vector<double> >& w)
 {
@@ -66,6 +92,8 @@ static double bruteRouteCost(const vector<int>& customers, const vector<vector<d
     return best;
 }
 
+// 暴力分配递归第idx个客户：尝试放入每辆仍不超容量的车groups[k]（压入顶点idx+2），
+// 递归到idx==m时对K组分别求bruteRouteCost并求和更新best；回溯pop并恢复loads。
 static void bruteVrpDfs(int idx, int m, int K, double Q,
                         const vector<vector<double> >& w, const vector<double>& dem0,
                         vector<vector<int> >& groups, vector<double>& loads,
@@ -89,6 +117,8 @@ static void bruteVrpDfs(int idx, int m, int K, double Q,
     }
 }
 
+// 暴力oracle入口：dem0是零基m个客户需求；初始化K个空组、负载0、best=+∞后调用DFS。
+// 返回值有限表示存在容量可行分配及其真实最优费用；返回∞表示枚举证明无可行分配。
 static double bruteVRP(const vector<vector<double> >& w, const vector<double>& dem0,
                        int K, double Q)
 {

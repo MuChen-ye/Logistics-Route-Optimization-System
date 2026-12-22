@@ -1,7 +1,13 @@
-// test_arrayWGraph.cpp
-// Unit tests for arrayWGraph<T> (A's deliverable).
-// Build (Dev-C++ MinGW64 g++ 4.9.2):
-//   g++ -std=c++11 -I src -I src/sahni tests/test_arrayWGraph.cpp -o build/test_arrayWGraph.exe
+/**
+ * @file test_arrayWGraph.cpp
+ * @brief arrayWGraph 基础功能单元测试（59项断言）
+ *
+ * 测试思路：按“接口契约 + 典型结构 + 边界/异常 + 对象语义”组织，任何失败打印行号并使进程返回非0。
+ * 覆盖：空图/基本属性、插入与重复边改权、删边后的边数/度/邻接一致性、越界与自环异常、
+ * 迭代器next()/next(w)顺序与权值、拷贝构造/赋值深拷贝、toString输出、继承自graph的连通/
+ * DFS/MST等算法、空图connected()守卫。CHECK宏只是计数+报告，不中断，便于一次看到多个失败。
+ * 编译：g++ -std=c++11 -O2 -Wall -Wextra -I src -I src/sahni tests/test_arrayWGraph.cpp -o build/test_arrayWGraph.exe
+ */
 
 #include <iostream>
 #include <sstream>
@@ -11,6 +17,8 @@
 
 using namespace std;
 
+// 测试计数：checks成功/失败都计数，failures只记失败；宏展开用do-while(0)保证语句宏安全。
+// 打印表达式原文与行号，main最终用failures==0决定退出码，便于脚本汇总。
 static int checks = 0;
 static int failures = 0;
 
@@ -18,6 +26,7 @@ static int failures = 0;
     do { ++checks; if (!(cond)) { ++failures; \
         cout << "FAIL line " << __LINE__ << ": " #cond << endl; } } while (0)
 
+// 浮点权值比较辅助：双精度欧氏/累加值用1e-9绝对容差判断近似相等。
 static bool closeTo(double a, double b) { return fabs(a - b) < 1e-9; }
 
 int main()

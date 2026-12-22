@@ -1,14 +1,25 @@
-// test_lazy.cpp
-// Tests for lazy rebuild (dirty flag) behaviour of arrayWGraph.
-// Build:
-//   g++ -std=c++11 -Wall -Wextra -I src -I src/sahni tests/test_lazy.cpp -o build/test_lazy.exe
-
+/**
+ * @file test_lazy.cpp
+ * @brief 重建策略、权值就地更新、迭代器保护与异常安全专项测试（64项断言）
+ *
+ * 测试思路：不只看查询结果，还用重建计数rebuildsDone/迭代器/原图状态等白盒可观测行为
+ * 锁定优化不变量。覆盖：
+ *   1) Lazy：连续insert不重建，首次degree/exists/iterator等读触发恰好一次重建；
+ *   2) 纯改权：已有边再次insert只更新edges权值，不重建、不置脏、活迭代器读出11.25新值；
+ *   3) 脏状态下改权：多次改权只在最终重建时采用最后权值；
+ *   4) 同State拓扑修改：version递增使旧迭代器next()抛logic_error；Eager/flush/clear行为；
+ *   5) Eager模式：每次新增/删除立即重建，纯改权仍不重建；
+ *   6) Adaptive：读重建后紧接拓扑写累计两次自动切Eager并立即重建；策略切换/flush；
+ *   7) 迭代器生命周期：图析构后shared_ptr<State>延寿仍可读完；拷贝赋值后旧迭代器读旧快照；
+ *   8) buildFromEdges批量构建强异常安全：中途遇自环抛异常，原图边/权值与旧迭代器不变。
+ */
 #include <iostream>
 #include <cmath>
 #include "arrayWGraph.h"
 
 using namespace std;
 
+// 断言计数与失败计数；每个CHECK都执行并累计，便于回归时汇总64项是否全通过。
 static int checks = 0, failures = 0;
 #define CHECK(cond) \
     do { ++checks; if (!(cond)) { ++failures; \
