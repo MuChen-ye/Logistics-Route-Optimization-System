@@ -1,143 +1,149 @@
 # dsa-logistics-graph
 
-《数据结构与算法》讨论课项目：邻接数组实现的加权无向图 `arrayWGraph<T>`（**懒重建 + 增量权值刷新 + eager 策略 + 迭代器失效保护**）+ 判环 `cycle()`（**规定方法已改为显式帧栈迭代版**）/`cycleRecursive()`（教学对照）+ 物流配送路径优化（Held–Karp TSP / **集合划分DP精确CVRP** / **增强型 Clarke–Wright + 2-opt + relocate/swap**）。
+《数据结构与算法》讨论课项目：邻接数组实现的加权无向图 `arrayWGraph<T>` + 判环 `cycle()` + 物流配送路径优化（精确/启发式 TSP、精确/启发式 CVRP）。本版本完成了数据结构、路由算法、启发式与性能实验的系统性优化。
+
+## 核心特性与优化一栏
+
+**图结构 `src/arrayWGraph.h`**
+
+- 邻接数组采用紧凑 CSR 思路：`edges[]` 每边一份；`arcs[]` 每无向边存两条 `{to, edgeIndex}`，按顶点连续分组；`start/count` 定位。
+- `Arc` 不再重复保存权值，只存两个 `int`；权值唯一来源是 `edges[edgeIndex].weight`。double权下理论总内存由162.5KB降至112.5KB（n=1600,m=3200）。
+- `unordered_map<uint64_t,int>` 哈希索引边，`findEdge/insert/erase/existsEdge` 平均 O(1)；批量建图由最坏 O(cnt²) 降为平均 O(cnt)。
+- 纯改权已有边只写 `edges[idx].weight`，不重建、不扫描邻接段、不使迭代器失效；已有迭代器立即读到新权值。
+- 重建策略 `RebuildPolicy::{Lazy,Eager,Adaptive}`：Lazy默认；Eager每次拓扑写后立即重建；Adaptive检测“读触发重建→马上拓扑写”的交替模式，两次后自动切Eager，避免反复意外承担重建延迟。
+- State由`shared_ptr`管理：迭代器持共享State，图对象析构/赋值后仍可安全读完自己的快照；同一State上拓扑修改会递增version，旧迭代器抛`std::logic_error`而非读悬空内存。深拷贝/赋值采用独立新State，赋值用copy-and-swap提供强异常安全。
+- 官方`insertEdge(edge<T>*)`保留且不接管所有权；新代码用零堆分配重载`insertEdge(v1,v2,w)`或栈对象。测试/基准已无`new weightedEdge`。
+
+**判环 `src/sahni/graph.h`**
+
+- 规定公有方法 **`graph<T>::cycle()` 为显式帧栈迭代DFS**，不再递归，极长链无栈溢出；`cycleIterative()`为同一实现；`cycleRecursive()`仅作教学对照。
+- 随机图与并查集对拍；规定`cycle()`与`cycleIterative()`在n=100000长链上实测。
+- 修补官方`connected()`：reach数组清零、空图`n<=0`直接返回true，避免越界。
+
+**精确TSP/CVRP `src/logistics.h`**
+
+- 所有TSP/VRP入口先`requireComplete`：缺边手造图抛明确异常，不让∞进入DP或最近邻越界。
+- Held–Karp TSP与精确CVRP的parent数组由`int`压缩为`signed char`（m≤18/14足够），降低DP内存。
+- `solveTSPNN2Opt`升级为**确定性多起点NN+2-opt+Or-opt**：n≤65尝试每个客户作第一个客户（更大n前64个），每条路线2-opt与链长1..3 Or-opt（含反向）交替下降至局部最优。
+- `solveVRP`（m≤14）用**集划分DP**替代标号枚举：先对客户子集做Held–Karp得满足容量的`routeCost[S]`，再固定最低位客户锚点做无标号划分DP，消除K!重复；按容量下界`ceil(totalDemand/Q)`筛选最终k。时间`O(m²2^m+K·3^m)`，空间`O((K+m)2^m)`；m14,K4约15ms（旧约1320ms，约86倍），最优值相同381.028。
+- `solveVRPSavings`升级为**多起点参数化节约法+VND局部搜索**：
+  - λ∈{0.4,0.6,0.8,1.0,1.2,1.5,2.0}，节约值`d0i+d0j−λ·dij`；λ=1即经典节约法。
+  - 所有正节约持续合并到不能合并，不在路线数刚降到K时停；更少车辆合法且可继续降费。
+  - 每个可行起点做路线内2-opt、Or-opt（链长1..3两种方向）、跨路线广义relocate（链长1..3）、swap(1,1)、**2-opt\***尾部交换，直至各邻域均无改进；多个起点取最好。
+  - `VRPResult`显式`status/note/lowerBound/startsTried/startsFeasible/hasSolution()/isExact()`。总需求>KQ或单车>Q返回`Infeasible`（证明）；所有起点未压到K辆返回`HeuristicFailed`且注明“不证明不可行”；可行启发解为`HeuristicFeasible`，精确为`ExactOptimal`。
+  - 质量指标：`lowerBound`取度数弛豫界与MST界的较大值，二者对对称CVRP均有效但较松；`vrpGapToLowerBoundPercent(cost,lb)`为到该下界的相对差距，是真实最优gap的上界，不能当成精确gap。
 
 ## 目录
 
 ```
 src/
-  arrayWGraph.h          # 邻接数组加权无向图：边表 + 扁平邻接项 + start/count；
-                         # dirty懒重建、纯改权就地刷新、eager/lazy策略、迭代器版本保护
-  logistics.h            # 坐标建图、Held-Karp TSP、NN+2opt、精确CVRP（子集DP+划分数DP）、增强节约法
-  sahni/                 # 教材官方头文件 27 个（GCC兼容修补；graph.h增加判环方法）
+  arrayWGraph.h          # 本项目的邻接数组加权无向图（详见上）
+  logistics.h            # TSP精确/多起点启发式；CVRP精确集划分DP/多起点增强节约法；状态与下界
+  sahni/                 # 教材官方头文件27个（GCC兼容/官方bug最小修补；graph.h新增判环）
 tests/
-  test_arrayWGraph.cpp   # 59 项：基础接口、迭代器、异常、拷贝、继承算法
-  test_lazy.cpp          # 45 项：懒重建、纯改权不重建、活迭代器读新权值、失效检测、eager策略、策略切换
-  test_cycle.cpp         # 16 项：规定cycle()的边界、树/环/非连通图
-  test_cycle_iter.cpp    # 310 项：规定cycle()/cycleIterative()/cycleRecursive()随机对拍并查集、n=100000长链
-  test_logistics.cpp     # 162 项：TSP对拍、精确CVRP、状态语义、局部最优性、m=14规模护卫、n=31质量回归
+  test_arrayWGraph.cpp   # 59项：接口、迭代器、异常、拷贝、空图connected、继承算法
+  test_lazy.cpp          # 60项：懒重建、纯改权零重建、失效保护、eager、Adaptive自动切换、迭代器跨析构/赋值存活
+  test_cycle.cpp         # 16项：规定cycle()的边界/树/环/非连通图
+  test_cycle_iter.cpp    # 310项：cycle()/cycleIterative()/cycleRecursive()随机对拍并查集、n=100000长链
+  test_logistics.cpp     # 195项：TSP对拍/多起点局部最优；精确CVRP独立暴力oracle、m=14规模护卫；多起点节约法/局部最优/状态/下界/n=31回归
 bench/
-  bench_compare.cpp      # 三表示对比：数组懒/即时重建、矩阵、链表
+  bench_compare.cpp      # 三表示对比：数组懒/即时重建、矩阵、链表（建图/判边/求度/遍历/理论内存）
+  bench_micro.cpp        # 微基准：20万次纯改权；交替拓扑写下Lazy/Eager/Adaptive中位数耗时与重建次数
 app/
-  main.cpp               # 物流演示（TSP small/medium/large、VRP 10点、VRP 31点）
-docs/
-  A_报告章节.md           # A的报告章节草稿（部分数值为优化前记录）
-  A_PPT与讲稿.md          # A的3页PPT与180秒讲稿草稿
-  B_cycle实现与证明.md    # 判环证明草稿（需按cycle/cycleRecursive新分工同步）
-  D_应用章节.md           # 应用章节草稿（部分算法与数值为优化前版本）
-  benchmark_results.csv / benchmark_results.md / app_results.txt
-build/                   # 编译产物（不入库）
+  main.cpp               # 固定演示：TSP n=6/11/16；CVRP n=10（精确对比启发式）、n=31
+docs/                    # 旧版草稿、历史基准CSV、更新后的app_results.txt
+build/                   # 编译产物（.gitignore忽略）
 ```
 
-合计自动测试断言：**592 项全部通过**（59 + 45 + 16 + 310 + 162）。`docs/` 下的Markdown与报告初稿保留为优化前草稿，定稿时须与本文及实际源码同步。
+自动测试合计：**640项全部通过**（59 + 60 + 16 + 310 + 195）。`docs/`中的Markdown草稿、报告初稿与之前生成的Word手册尚未按本优化版本重写。
 
-## 编译与运行（当前机器已实测）
-
-编译器：MSYS2 UCRT64 `g++ 15.2.0`，标准 `-std=c++11`，开启 `-Wall -Wextra` 全部零警告。**先创建 build 目录**；在项目根目录用相对输出路径，避免 g++/ld 对中文绝对 `-o` 路径的编码问题。
+## 编译与运行（MSYS2 UCRT64 g++ 15.2实测，全部零警告）
 
 ```bash
 cd "/e/DeepSeek本地/Logistics-Route-Optimization-System"
 mkdir -p build
-GXX="${GXX:-g++}"          # 本机即 /c/msys64/ucrt64/bin/g++.exe
+GXX="${GXX:-g++}"       # 本机为 /c/msys64/ucrt64/bin/g++.exe
 
 "$GXX" -std=c++11 -O2 -Wall -Wextra -I src -I src/sahni app/main.cpp -o build/logistics_demo.exe
 for t in arrayWGraph lazy cycle cycle_iter logistics; do
     "$GXX" -std=c++11 -O2 -Wall -Wextra -I src -I src/sahni "tests/test_$t.cpp" -o "build/test_$t.exe"
 done
 "$GXX" -std=c++11 -O2 -Wall -Wextra -I src -I src/sahni bench/bench_compare.cpp -o build/bench_compare.exe
+"$GXX" -std=c++11 -O2 -Wall -Wextra -I src -I src/sahni bench/bench_micro.cpp -o build/bench_micro.exe
 
 ./build/logistics_demo.exe
 for t in arrayWGraph lazy cycle cycle_iter logistics; do ./build/test_$t.exe; done
 ./build/bench_compare.exe > build/my_benchmark.csv 2> build/my_benchmark_verify.txt
+./build/bench_micro.exe | tee build/my_micro.csv
 ```
 
-预期测试汇总行：
+预期测试汇总：
 
 ```text
 checks: 59, failures: 0
-lazy checks: 45, failures: 0
+lazy checks: 60, failures: 0
 cycle checks: 16, failures: 0
 cycle extended checks: 310, failures: 0
-logistics checks: 162, failures: 0
+logistics checks: 195, failures: 0
 ```
 
-## arrayWGraph<T> 接口与本次优化
+## arrayWGraph<T> 使用契约摘要
 
-- 顶点编号 1..n；`iterator(v)` 返回 `vertexIterator<T>*`，`next()` / `next(T&)` 末尾返回0，调用方 `delete`。
-- `directed()==false`，`weighted()==true`；`degree==inDegree==outDegree==count[v]`。
-- `insertEdge(edge<T>*)` 为官方虚接口：**图只读取参数，不接管指针所有权**。使用 `new weightedEdge` 的调用者须自行释放。项目代码统一改用零堆分配的便捷重载 `insertEdge(v1,v2,w)` 或栈对象 `weightedEdge<T> e(...); g.insertEdge(&e);`。
-- **拓扑修改**（新增边/删除存在的边/clear/buildFromEdges）：逻辑边数 e 正确更新，置 `dirty=true`，递增 `structureVersion`；默认懒策略在首次读取时重建一次，`setLazyRebuild(false)` 时立即 `rebuild()`。
-- **纯改权**（对已有边再次 insert）：`edges[idx].weight=w`；若缓存干净，同步就地刷新 `arcs` 中对应的两条 Arc 权值，`O(deg(u)+deg(v))`，**不重建、不置脏、不使现有迭代器失效**。若当前已脏，只更新边表，下一次重建读取最终权值。
-- **迭代器保护**：`myIterator` 持有图引用与 `structureVersion`。拓扑改变后继续调用旧迭代器会抛 `std::logic_error("arrayWGraph iterator invalidated by a topology change")`，不会静默读取已释放/旧快照。迭代器生命周期仍不得长于图对象本身。
-- 构造 `arrayWGraph<T> g(n);` 默认懒重建；`arrayWGraph<T> g(n,false);` 为 eager 模式。`setLazyRebuild(bool)` 可运行时切换：关闭 eager 会先 flush 待处理修改；`lazyRebuildEnabled()` 查询当前策略。
-- `flush()` 强制重建；`rebuildsDone()` 返回实际重建次数；`buildFromEdges(cnt,u,v,w)` 一次批量写边表（线性查重，最坏 O(cnt²)）；`clear()` 清空并遵守当前重建策略。
-- 三表示基准（n=1600,m=3200典型实测）：懒数组逐条建图约1.08ms、即时重建约17.4ms、矩阵约0.09ms、链表约0.33ms；全图遍历数组约0.060ms、链表0.059ms、矩阵1.44ms；求度数组/链表约0.0025ms、矩阵约1.85ms；理论内存约162.5KB / 187.5KB / 20037.5KB。结论与旧版一致；绝对时间随机器负载波动。
-- **边界**：拓扑插入/删除与读取严格交替时，懒模式每次读仍要 O(n+e) 重建（总量与eager相当，只是延迟到读时）；需要对每次写后延迟可预测，用eager模式或在批处理末尾调用flush/buildFromEdges。纯改权已不再有此问题。`findEdge` 线性 O(e)；这是保留简单边表的代价。
+- 顶点1..n；构造函数`arrayWGraph<T> g(n);`默认Lazy；`g(n,false)`=Eager；也可传`RebuildPolicy::{Lazy,Eager,Adaptive}`。
+- `setRebuildPolicy(p)`切换并重置自适应计数；切Eager或`flush()`会立即处理待重建数据；`rebuildPolicy()/lazyRebuildEnabled()/rebuildsDone()`查询。
+- `insertEdge(edge<T>*)`：官方非拥有型接口；重复点对仅更新边表权值；新边写边表/哈希并`dirty=true`、`version++`，按策略懒/即时重建。
+- `insertEdge(v1,v2,w)`：便捷零堆分配重载。
+- `eraseEdge(i,j)`：不存在/非法静默返回；存在则末尾边填补、更新哈希索引并失效旧迭代器。
+- `existsEdge/degree/iterator/output`：读前`ensureBuilt()`，Lazy下首次读触发一次O(n+e)重建；哈希判边重建后平均O(1)。
+- `buildFromEdges(cnt,u,v,w)`：一次批量写边表，哈希查重平均O(cnt)，最后只失效/重建一次；`clear()`清空。
+- `myIterator`：调用方仍按官方约定`delete`；拓扑修改令同一State旧迭代器抛`std::exception`派生`logic_error`；图析构或赋值后旧迭代器持有旧State，可安全读完旧快照。
+- 理论内存：`adjacencyMemoryBytes(n,e)=2e·sizeof(Arc)+(n+2)·2·sizeof(int)`，`Arc`为两个int；`edgeListMemoryBytes(e)=e·sizeof(UndirectedEdge)`。不含哈希桶、分配器和对齐额外开销。
+- 残余复杂度：交替拓扑写/读在Lazy/Eager下每次约O(n+e)重建（实测两者吞吐同量级，Adaptive只自动选Eager稳定延迟）；`unordered_map`最坏理论O(e)但平均O(1)；重复调用`eraseEdge`不存在边查哈希平均O(1)。深度范围：本表是简单无向图，自环非法、重复边改权。
 
-## 判环：规定方法 cycle() 现为迭代版
+## 实测数据（本机g++15.2 Release，绝对时间随负载波动）
 
-- **`graph<T>::cycle()`（课程规定公有方法）**：现在直接调用显式帧栈迭代版 `cycleIterative()`，不再递归，因此极长链不会栈溢出。时间 O(n+e)，额外空间 O(n)。
-- `cycleIterative()`：用 `visited[]` 与 `(顶点,父结点,迭代器)` 帧栈，逐邻接项扫描；非连通图外循环覆盖全部顶点；有向图抛 `undefinedMethod`。
-- `cycleRecursive()`：原递归版保留为教学对照/证明辅助（内部 `rCycle`），逻辑与迭代版一致，但最坏递归深度 O(n)，不应作为深链求解入口。
-- 测试：16项基础用例 + 310项扩展用例；随机图与并查集对拍，三种入口结果一致；**规定方法 `cycle()` 与 `cycleIterative()` 在 n=100000 的长链上实测通过**（先无环返回false，再加闭合边返回true）。
+**三表示对比（bench_compare，n=1600,m=3200）**
 
-## VRPResult 状态与精确/启发式 CVRP
+| 指标 | 数组(懒) | 数组(即时) | 邻接矩阵 | 邻接链表 |
+|---|---:|---:|---:|---:|
+| 逐条插入建图 ms | 0.184 | 12.000 | 0.077 | 0.378 |
+| 全图带权遍历 ms | 0.068 | 0.068 | 1.588 | 0.060 |
+| 全部求度 ms | 0.0026 | 0.0026 | 1.806 | 0.0025 |
+| 理论内存 KB | **112.5** | 112.5 | 20037.5 | 187.5 |
 
-```cpp
-enum class VRPStatus {
-    ExactOptimal,       // solveVRP 已证明最优
-    Infeasible,         // 已证明不可行：总需求>K*Q、单车需求>Q、或精确划分搜索无解
-    HeuristicFeasible,  // 启发式找到合法解；不保证最优
-    HeuristicFailed     // 启发式未能找到<=K辆的可行方案；绝不等于证明实例不可行
-};
-```
+解读：哈希索引使数组建图比旧版约1ms再快约6倍；紧凑Arc使内存由162.5降到112.5KB（-31%）；带权遍历因多一次边表索引间接访问略慢于旧版约0.06ms，但仍显著快于矩阵，与链表接近。verify五行全部OK（度数和=2m、三种表示权值和一致）。
 
-`VRPResult` 提供 `status`、`note`、`hasSolution()`、`isExact()`；`totalCost` 仅在有解时有限。
+**微基准（bench_micro，预热后3次中位数）**
 
-### solveVRP：精确小规模CVRP（m≤14，K≥1，容量Q，实数需求非负）
+- n=1000,m=999基础图，200000次已有边纯改权并穿插迭代器读取：约**1.9ms/轮，9.4ns/次，更新期间重建次数0**。
+- 基础999边后交替执行800次“插入新边→立即读degree”：Lazy 2.2ms/800次重建；Eager 2.2ms/800次重建；Adaptive 2.3ms/800次重建且最终策略自动变为Eager。结论：交替拓扑读写无法靠延迟重建减少重建次数，Adaptive只消除“读时突然重建”的延迟不可预测；纯改权已完全避免重建。
 
-1. **子集路径费用**：对客户掩码做一次 Held–Karp DP，`routeCost[S]` 为仓库出发恰好访问S回到仓库的最短回路费用；只保留总需求≤Q的S，其余为∞。
-2. **集合划分DP（不再枚举K^m标号分配）**：车辆同型，路线无标号。令 `anchor` 为 mask 中最低编号客户位，枚举包含 anchor 的组 `sub`，`best[k][mask]=min(routeCost[sub]+best[k-1][mask\sub])`。每个无序划分恰好计算一次，无 K! 对称重复；取 `min_{1≤k≤min(K,m)} best[k][全集]`，回溯得到各组并重建具体顺序。空余车辆允许。
-3. 复杂度：时间 `O(m²2^m + K·3^m)`，空间 `O((K+m)2^m)`；m=14时最坏实测约15ms（旧标号枚举同算例约1320ms，约86倍加速），结果同最优值381.028。m>14仍拒绝，保证边界可控。
+**物流算法（app/main与tests）**
 
-### solveVRPSavings：增强型并行Clarke–Wright局部搜索启发式
+- TSP small n=6：DP=Brute=NN+2opt=25.521；medium n=11：DP=启发式=342.330；large n=16：DP=启发式=381.402，DP约12ms，多起点启发式约1.2ms；启发式解通过2-opt与Or-opt局部最优断言。样例上恰命中同一最优值不构成一般最优保证。
+- CVRP n=10,K=3,Q=50：精确435.679（约0.20ms，EXACT_OPTIMAL）；多起点启发式435.679（约0.08ms，HEURISTIC_FEASIBLE，4/7起点可行，对精确gap=0%）。
+- CVRP n=31,K=4,Q=100：增强启发式**792.555**（约1.08ms，4/7起点可行，四车装载92/94/100/96，总需求382），较最初纯节约法798.186降低5.631（约0.71%）；启发式下界405.033，gapToLB≈95.68%（界较松，仅作质量指标）。
+- 小规模CVRP精确性：除已知算例外，8组m=5/6随机实例与测试内独立暴力oracle（枚举K^m分配+各组全排列）逐个一致；m14,K4护卫测试约15ms。
+- 启发式边界测试：一个实例λ=1经典节约法失败但多起点成功；另一个实例7个起点全部`HeuristicFailed`而精确解36.2735存在，状态明确不冒充不可行。
 
-1. 初始每客户单独成线；计算所有正节约 `s(i,j)=d(1,i)+d(1,j)-d(i,j)` 降序排序（同值按i,j定序）。
-2. 按序合并不同路线端点，容量不超；**不再在路线数首次降到K时停止**，而是继续合入所有正节约（更少车辆仍合法且正节约降低总路程），直到没有可合并。
-3. 若全部正节约合并后路线数仍>K：返回 `HeuristicFailed`、∞、明确note。这**不是不可行证明**；若总需求>KQ或单车需求>Q则直接返回 `Infeasible`（这些是数学下界证书）。
-4. 对每条非空路线做2-opt局部最优精修；再反复执行首次改进的跨路线单客户搬迁 relocate、跨路线客户交换 swap（均检查容量），直到2-opt、relocate、swap均无改进。
-5. 结果标 `HeuristicFeasible`，不保证全局最优。测试含：容量允许时继续合并到少于K辆（3客户Q=12到2条路线费用8；Q=20继续合成1条路线费用6）；局部最优性断言；一个可行但启发式失败的实例（精确最优存在，启发式明确返回 `HeuristicFailed` 而非 `INFEASIBLE`）；n=31大算例总费用由旧798.186改进为797.048，仍为4辆装载100/92/94/96。
+## 官方头文件最小修补与本项目新增
 
-## 物流应用函数（src/logistics.h）
+1. GCC兼容/官方缺陷：静态成员`template<>`与初值、`this->`依赖名、`vertexIterator<T>`笔误、`#endif;`修正、`connected()` reach清零与空图守卫、`minHeap.h`补`<iterator>`、重复`template`行、未用参数`(void)theVertex`。
+2. 本项目新增（非官方修补）：`graph::cycle()`（规定方法迭代委托）、`cycleIterative()`、`cycleRecursive()`、`rCycle()`；`arrayWGraph.h`整体自研；`logistics.h`全部自研。
 
-- 所有TSP/VRP求解器入口通过`requireComplete`验证完全图前提；手造缺边图会抛`illegalParameterValue`，不会让∞进入DP或让最近邻选中−1。
-- `buildGraphFromPoints(g, pts)`：n 个坐标 → n(n-1)/2 条边的完全加权无向图（一次 buildFromEdges）。
-- `weightMatrix(g)`：经图迭代器读出稠密权阵（缺边INF），O(n²)。
-- `solveTSP(g)`：Held–Karp DP，O(m²2^m)，m=n−1≤18；`solveTSPBrute` 小规模对拍；`solveTSPNN2Opt` 最近邻+2-opt。
-- `solveVRP(g,demand,K,Q)`：精确集合划分DP，m≤14。
-- `solveVRPSavings(g,demand,K,Q)`：增强节约法+2-opt+relocate/swap，可到30+客户。
+## 进度与后续文档
 
-当前机器演示费用：TSP n=6/11/16 的 DP 最优值 25.521 / 342.330 / 381.402（耗时约0.006 / 0.25 / 12.3ms，NN+2opt费用相同且更快）；CVRP n=10,K=3,Q=50 精确435.679（约0.22ms，EXACT_OPTIMAL），增强节约法435.679（约0.015ms，HEURISTIC_FEASIBLE，gap=0%）；n=31,K=4,Q=100 增强节约法797.048（约0.05ms，四车装载100/92/94/96）。
-
-## 官方头文件的最小修补
-
-1. `graph.h` 等模板类末尾静态成员定义补 `template<>` 并加初值；模板基类成员访问补 `this->`；`linkedWDigraph.h` 内嵌迭代器基类 `vertexIterator<int>` → `vertexIterator<T>`；`unionFindNode.h` 多余 `#endif;` 修正。
-2. `graph.h::connected()` 的 `reach = new int[n+1]` 未清零，补清零并释放。
-3. `minHeap.h` 缺 `<iterator>`，由 `arrayWGraph.h` 提前包含；`adjacencyWDigraph.h` 多余 `template <class T>` 删除；两处 `degree` 未用参数补 `(void)theVertex` 以通过 `-Wall -Wextra`。
-4. 项目新增功能（不属于修补）：`graph::cycle()`（规定方法，迭代委托）、`cycleIterative()`、`cycleRecursive()`、`rCycle()`。
-
-## 进度与后续
-
-| 项目 | 状态 |
+| 项 | 状态 |
 |---|---|
-| arrayWGraph + 懒重建/权值就地刷新/eager/迭代器保护 | ✅ 已实现并测试（59+45项） |
-| 判环规定方法迭代化、递归对照、证明/复杂度 | ✅ 代码与测试310+16项；docs/B文字需同步新命名 |
-| TSP精确/暴力/NN+2opt | ✅ 162项物流测试含TSP |
-| 精确CVRP集合划分DP、增强节约法、状态语义 | ✅ 已实现、测试并实测 |
-| README、源码注释、真实输出数据 | ✅ 本文已同步；docs中的Markdown草稿/报告初稿/此前Word手册仍为优化前版本，需按新版本重生成 |
-| 汇报PPT/讲稿/视频 | ⏳ 未完成（需先统一最终代码、报告口径） |
+| 图结构、哈希索引、紧凑Arc、shared State、自适应策略 | ✅ 代码+测试59/60项 |
+| 判环迭代化、递归对照、深链/随机对拍 | ✅ 代码+测试16/310项 |
+| TSP精确/多起点NN+2opt+Or-opt、parent压缩 | ✅ 测试含局部最优与对拍 |
+| CVRP精确集划分DP/MST+度数下界/暴力oracle/规模护卫 | ✅ 测试通过 |
+| CVRP多起点参数化节约法+2-opt/Or-opt/relocate/swap/2-opt* | ✅ n31改进至792.555，状态语义完整 |
+| 微基准与三表示基准 | ✅ 零警告运行核验 |
+| 报告/PPT/讲稿/Word手册同步 | ⏳ 旧稿仍是优化前版本，代码冻结后统一重生成；PPT/讲稿尚未完成 |
 
 ## 来源
 
-- 官方程序包：https://www.cise.ufl.edu/~sahni/dsaac/public/codes/progs.zip （Sahni 教材第 2 版，仅限本课程教学使用）。
-- 邻接数组图类官方包内没有，`src/arrayWGraph.h` 为本项目自实现；物流算法与本次优化均为项目自研。
+- 官方程序包：https://www.cise.ufl.edu/~sahni/dsaac/public/codes/progs.zip （Sahni教材第2版，仅限本课程教学使用）。
+- 邻接数组图类、物流算法及全部优化为本项目自研。

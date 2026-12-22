@@ -121,6 +121,56 @@ int main()
     CHECK(pol.existsEdge(1, 4));
     CHECK(pol.rebuildsDone() == 3);
 
+    // ---------- Adaptive policy: alternation auto-switches to eager ----------
+    {
+        arrayWGraph<int> ad(4, arrayWGraph<int>::RebuildPolicy::Adaptive);
+        CHECK(ad.rebuildPolicy() == arrayWGraph<int>::RebuildPolicy::Adaptive);
+        ad.insertEdge(1, 2, 1);
+        CHECK(ad.rebuildsDone() == 0);
+        CHECK(ad.existsEdge(1, 2));                    // read -> rebuild #1
+        CHECK(ad.rebuildsDone() == 1);
+        ad.insertEdge(2, 3, 1);                        // topology write right after read: strike 1
+        CHECK(ad.rebuildPolicy() == arrayWGraph<int>::RebuildPolicy::Adaptive);
+        CHECK(ad.rebuildsDone() == 1);
+        CHECK(ad.degree(2) == 2);                      // read -> rebuild #2
+        CHECK(ad.rebuildsDone() == 2);
+        ad.insertEdge(3, 4, 1);                        // strike 2 -> auto switch + rebuild #3
+        CHECK(ad.rebuildPolicy() == arrayWGraph<int>::RebuildPolicy::Eager);
+        CHECK(!ad.lazyRebuildEnabled());
+        CHECK(ad.rebuildsDone() == 3);
+        ad.insertEdge(1, 4, 1);                        // eager topology write -> rebuild #4
+        CHECK(ad.rebuildsDone() == 4);
+    }
+
+    // ---------- shared State keeps iterators alive after graph destruction ----------
+    {
+        vertexIterator<int>* surviving = NULL;
+        {
+            arrayWGraph<int> temp(3);
+            temp.insertEdge(1, 2, 10);
+            temp.insertEdge(1, 3, 20);
+            surviving = temp.iterator(1);
+        }                                             // graph destroyed here
+        int sumW = 0, vtx = 0, wval = 0;
+        while ((vtx = surviving->next(wval)) != 0) sumW += wval;
+        delete surviving;
+        CHECK(sumW == 30);                            // State stayed alive via shared_ptr
+    }
+
+    // ---------- copy assignment swaps State; old iterator keeps old snapshot ----------
+    {
+        arrayWGraph<int> src(3), dst(3);
+        src.insertEdge(1, 2, 5);
+        dst.insertEdge(1, 3, 9);
+        vertexIterator<int>* oldIt = src.iterator(1);
+        src = dst;                                    // copy-and-swap, src now sees edge (1,3)
+        int oldW = 0;
+        int v1 = oldIt->next(oldW);
+        delete oldIt;
+        CHECK(v1 == 2 && oldW == 5);                  // iterator still reads old State
+        CHECK(!src.existsEdge(1, 2) && src.existsEdge(1, 3));
+    }
+
     // flush(): explicit rebuild, then no redundant rebuild
     int before = g.rebuildsDone();
     g.insertEdge(2, 4, 5.0);

@@ -136,7 +136,8 @@ int main()
 
         cout << "== VRP (n=10: depot 1 + 9 customers), K=3, Q=50 ==" << endl;
         cout << "totalCost=" << v.totalCost << " ms=" << tV
-             << " status=" << vrpStatusName(v.status) << endl;
+             << " status=" << vrpStatusName(v.status)
+             << " lowerBound=" << v.lowerBound << endl;
         for (size_t k = 0; k < v.routes.size(); ++k)
         {
             cout << "vehicle " << (k + 1) << " load=" << setprecision(0) << v.loads[k]
@@ -149,8 +150,11 @@ int main()
         Clock::time_point t1 = Clock::now();
         VRPResult hv = solveVRPSavings(g, dem, 3, 50.0);
         double tS = msSince(t1);
-        cout << "Savings+2opt+relocate/swap: totalCost=" << hv.totalCost << " ms=" << tS
-             << " status=" << vrpStatusName(hv.status);
+        cout << "Multi-start savings + 2-opt/Or-opt/relocate/swap/2-opt*: totalCost=" << hv.totalCost
+             << " ms=" << tS << " status=" << vrpStatusName(hv.status)
+             << " feasibleStarts=" << hv.startsFeasible << "/" << hv.startsTried
+             << " gapToLB=" << setprecision(2) << vrpGapToLowerBoundPercent(hv.totalCost, hv.lowerBound) << "%"
+             << setprecision(3);
         if (hv.hasSolution() && v.hasSolution() && v.totalCost > 0.0)
             cout << " gap=" << (hv.totalCost - v.totalCost) / v.totalCost * 100.0 << "%";
         cout << endl;
@@ -180,7 +184,11 @@ int main()
         double tS = msSince(t0);
         cout << "== VRP large (n=31: depot 1 + 30 customers), K=4, Q=100 ==" << endl;
         cout << "totalDemand=" << totalDemand << " totalCost=" << hv.totalCost
-             << " ms=" << tS << " status=" << vrpStatusName(hv.status) << endl;
+             << " ms=" << tS << " status=" << vrpStatusName(hv.status)
+             << " lowerBound=" << hv.lowerBound
+             << " gapToLB=" << setprecision(2) << vrpGapToLowerBoundPercent(hv.totalCost, hv.lowerBound) << "%"
+             << setprecision(3)
+             << " feasibleStarts=" << hv.startsFeasible << "/" << hv.startsTried << endl;
         if (!hv.hasSolution())
         {
             cout << "note: " << hv.note << endl;

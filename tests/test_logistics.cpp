@@ -6,6 +6,7 @@
 #include <iostream>
 #include <vector>
 #include <cmath>
+#include <limits>
 #include "logistics.h"
 
 using namespace std;
@@ -45,6 +46,57 @@ static vector<Point> makeRandomPoints(int n, unsigned seed)
         pts[i] = p;
     }
     return pts;
+}
+
+// Independent tiny-instance oracle used only by tests: enumerate every
+// assignment to K labeled vehicles and every visiting order inside each route.
+static double bruteRouteCost(const vector<int>& customers, const vector<vector<double> >& w)
+{
+    if (customers.empty()) return 0.0;
+    vector<int> p = customers;
+    sort(p.begin(), p.end());
+    double best = numeric_limits<double>::infinity();
+    do
+    {
+        double c = w[1][p[0]];
+        for (size_t i = 0; i + 1 < p.size(); ++i) c += w[p[i]][p[i + 1]];
+        c += w[p.back()][1];
+        if (c < best) best = c;
+    } while (next_permutation(p.begin(), p.end()));
+    return best;
+}
+
+static void bruteVrpDfs(int idx, int m, int K, double Q,
+                        const vector<vector<double> >& w, const vector<double>& dem0,
+                        vector<vector<int> >& groups, vector<double>& loads,
+                        double& best)
+{
+    if (idx == m)
+    {
+        double total = 0.0;
+        for (int k = 0; k < K; ++k) total += bruteRouteCost(groups[k], w);
+        if (total < best) best = total;
+        return;
+    }
+    for (int k = 0; k < K; ++k)
+    {
+        if (loads[k] + dem0[idx] > Q + 1e-9) continue;
+        loads[k] += dem0[idx];
+        groups[k].push_back(idx + 2);
+        bruteVrpDfs(idx + 1, m, K, Q, w, dem0, groups, loads, best);
+        groups[k].pop_back();
+        loads[k] -= dem0[idx];
+    }
+}
+
+static double bruteVRP(const vector<vector<double> >& w, const vector<double>& dem0,
+                       int K, double Q)
+{
+    vector<vector<int> > groups(K);
+    vector<double> loads(K, 0.0);
+    double best = numeric_limits<double>::infinity();
+    bruteVrpDfs(0, (int)dem0.size(), K, Q, w, dem0, groups, loads, best);
+    return best;
 }
 
 int main()
@@ -120,6 +172,10 @@ int main()
         TSPResult h = solveTSPNN2Opt(g);
         CHECK(validTour(h.tour, 12));
         CHECK(h.cost + 1e-9 >= dp.cost);
+        vector<vector<double> > w = weightMatrix(g);
+        vector<int> checkTour = h.tour;
+        CHECK(polishRoute2Opt(checkTour, w) == false);
+        CHECK(improveTourOrOpt(checkTour, w) == false);   // multi-start result is 2-opt/Or-opt local optimum
     }
 
     // ---------- edge cases ----------
@@ -172,6 +228,7 @@ int main()
         CHECK(closeTo(v.totalCost, 8.0));
         CHECK(v.routes.size() == 2);
         CHECK(v.status == VRPStatus::ExactOptimal && v.isExact() && v.hasSolution());
+        CHECK(v.lowerBound > 0.0 && v.lowerBound <= v.totalCost + 1e-9);
         double sumLoad = 0.0;
         int visited = 0;
         vector<int> seen(5, 0);
@@ -278,6 +335,9 @@ int main()
         CHECK(!std::isinf(hv.totalCost));
         CHECK(hv.totalCost + 1e-9 >= ex.totalCost);
         CHECK(hv.status == VRPStatus::HeuristicFeasible && hv.hasSolution() && !hv.isExact());
+        CHECK(hv.lowerBound > 0.0 && hv.lowerBound <= ex.totalCost + 1e-9);
+        CHECK(hv.lowerBound <= hv.totalCost + 1e-9);
+        CHECK(hv.startsTried == 7 && hv.startsFeasible >= 1);
         int visited = 0; double sumLoad = 0.0;
         vector<int> seen(11, 0);
         for (size_t k = 0; k < hv.routes.size(); ++k)
@@ -305,9 +365,13 @@ int main()
         for (int i = 0; i < 9; ++i) demInternal[i] = dem[i + 2];
         for (size_t k = 0; k < copyRoutes.size(); ++k)
             if (!copyRoutes[k].empty())
+            {
                 CHECK(polishRoute2Opt(copyRoutes[k], hw) == false);
+                CHECK(improveTourOrOpt(copyRoutes[k], hw) == false);
+            }
         CHECK(relocateOnce(copyRoutes, copyLoads, demInternal, 50.0, hw) == false);
         CHECK(swapOnce(copyRoutes, copyLoads, demInternal, 50.0, hw) == false);
+        CHECK(twoOptStarOnce(copyRoutes, copyLoads, demInternal, 50.0, hw) == false);
     }
     // larger instance: 1 depot + 30 customers, K=4, Q=100
     {
@@ -321,6 +385,8 @@ int main()
         VRPResult hv = solveVRPSavings(g, dem, 4, 100.0);
         CHECK(!std::isinf(hv.totalCost));
         CHECK(hv.status == VRPStatus::HeuristicFeasible && hv.hasSolution() && !hv.isExact());
+        CHECK(hv.lowerBound > 0.0 && hv.lowerBound <= hv.totalCost + 1e-9);
+        CHECK(hv.startsTried == 7 && hv.startsFeasible >= 1);
         int usedVeh = 0; int visited = 0; double sumLoad = 0.0;
         vector<int> seen(32, 0);
         for (size_t k = 0; k < hv.routes.size(); ++k)
@@ -347,8 +413,9 @@ int main()
 
     // ---------- status semantics: heuristic failure is NOT infeasibility ----------
     {
-        // Total demand 40 <= K*Q = 42 and an exact solution of cost 38.153... exists,
-        // but this greedy merge order cannot pack the customers into K=2 routes.
+        // Total demand 40 <= K*Q = 42 and an exact solution exists, but the classic
+        // lambda=1 greedy merge cannot pack these customers into K=2 routes.
+        // Multi-start parameterized savings rescues this instance.
         vector<Point> pts;
         double xx[8] = {0, 0.9, 2.4, 6.6, 5.8, 4.3, 6.5, 0.4};
         double yy[8] = {3.1, 8.8, 6.9, 3.5, 0.3, 3.7, 4.9, 6.4};
@@ -360,10 +427,64 @@ int main()
         for (int i = 0; i < 7; ++i) dem[i + 2] = dd[i];
         VRPResult ex = solveVRP(g, dem, 2, 21.0);
         CHECK(ex.status == VRPStatus::ExactOptimal && ex.hasSolution() && std::isfinite(ex.totalCost));
+        vector<double> internalDem(dd, dd + 7);
+        vector<vector<int> > classicRoutes;
+        vector<double> classicLoads;
+        CHECK(buildSavingsForLambda(weightMatrix(g), internalDem, 2, 21.0, 1.0,
+                                    classicRoutes, classicLoads) == false);
         VRPResult hv = solveVRPSavings(g, dem, 2, 21.0);
+        CHECK(hv.status == VRPStatus::HeuristicFeasible && hv.hasSolution());
+        CHECK(hv.startsTried == 7 && hv.startsFeasible >= 1);
+        CHECK(hv.totalCost + 1e-9 >= ex.totalCost);
+    }
+    {
+        // Harder feasible instance: every lambda start fails to pack into K=2
+        // routes, while exact solver still proves optimum 36.2735 exists.
+        // Public heuristic must say HeuristicFailed, never Infeasible.
+        double xx[9] = {5, 3.1, 3.9, 1.8, 2.6, 8.5, 6.1, 7, 0.8};
+        double yy[9] = {3, 5.8, 4.5, 9.7, 1.9, 8.2, 3.4, 6.4, 3.5};
+        vector<Point> pts;
+        for (int i = 0; i < 9; ++i) pts.push_back(Point{xx[i], yy[i]});
+        arrayWGraph<double> g(9);
+        buildGraphFromPoints(g, pts);
+        double dd[8] = {4, 6, 7, 5, 5, 9, 6, 4};
+        vector<double> dem(10, 0.0);
+        for (int i = 0; i < 8; ++i) dem[i + 2] = dd[i];
+        VRPResult ex = solveVRP(g, dem, 2, 23.0);
+        CHECK(ex.status == VRPStatus::ExactOptimal && ex.hasSolution());
+        VRPResult hv = solveVRPSavings(g, dem, 2, 23.0);
         CHECK(hv.status == VRPStatus::HeuristicFailed);
         CHECK(!hv.hasSolution() && std::isinf(hv.totalCost));
         CHECK(hv.note.find("NOT proven") != string::npos);
+    }
+
+    // ---------- independent brute-force oracle for exact CVRP (small random) ----------
+    {
+        for (unsigned seed = 1; seed <= 8; ++seed)
+        {
+            int m = 5 + (seed % 2);            // 5 or 6 customers
+            int K = 2 + (seed % 2);            // 2 or 3 vehicles
+            int n = m + 1;
+            vector<Point> pts = makeRandomPoints(n, 800u + seed);
+            arrayWGraph<double> g(n);
+            buildGraphFromPoints(g, pts);
+            vector<double> dem(n + 1, 0.0), dem0(m, 0.0);
+            srand(900u + seed);
+            double total = 0.0;
+            for (int i = 0; i < m; ++i) { dem0[i] = 1.0 + (rand() % 5); dem[i + 2] = dem0[i]; total += dem0[i]; }
+            double Q = ceil(total / K) + 1.0;
+            VRPResult v = solveVRP(g, dem, K, Q);
+            double oracle = bruteVRP(weightMatrix(g), dem0, K, Q);
+            if (std::isfinite(oracle))
+            {
+                CHECK(v.status == VRPStatus::ExactOptimal && v.hasSolution());
+                CHECK(std::isfinite(v.totalCost) && closeTo(v.totalCost, oracle));
+            }
+            else
+            {
+                CHECK(v.status == VRPStatus::Infeasible && !v.hasSolution());
+            }
+        }
     }
 
     // ---------- exact CVRP worst-size guard: m=14 customers, K=4 ----------
