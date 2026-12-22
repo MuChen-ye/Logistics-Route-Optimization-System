@@ -53,11 +53,13 @@ bench/
   bench_micro.cpp        # 微基准：20万次纯改权；交替拓扑写下Lazy/Eager/Adaptive中位数耗时与重建次数
 app/
   main.cpp               # 固定演示：TSP n=6/11/16；CVRP n=10（精确对比启发式）、n=31
-docs/                    # 原初稿与修订初稿Word、旧Markdown草稿、历史基准CSV、更新后的app_results.txt
+docs/                    # 项目文件讲解.md、原初稿与修订初稿Word、旧Markdown草稿、历史基准CSV、app_results.txt
 build/                   # 编译产物（.gitignore忽略）
 ```
 
 自动测试合计：**649项全部通过**（59 + 64 + 16 + 310 + 200）。`docs/数据结构与算法讨论课报告_修订初稿.docx`已按当前代码、实测数据与649项测试更新；`docs/数据结构与算法讨论课报告_初稿.docx`原样保留。其余Markdown分章草稿与之前生成的Word手册仍是旧版。
+
+初次阅读源码建议先看[docs/项目文件讲解.md](docs/项目文件讲解.md)：它逐文件说明作用、源码阅读顺序、全部官方头文件、测试与基准的分工。
 
 ## 编译与运行（MSYS2 UCRT64 g++ 15.2实测，全部零警告）
 
