@@ -68,6 +68,20 @@ inline vector<vector<double> > weightMatrix(arrayWGraph<double>& g)
     return w;
 }
 
+// All routing solvers in this file are defined for complete symmetric graphs
+// (the coordinate builder always produces one).  Check explicitly so an
+// incomplete hand-built graph fails with a clear exception instead of letting
+// +infinity enter DP arithmetic or making nearest-neighbour select vertex -1.
+static inline void requireComplete(const vector<vector<double> >& w, const char* who)
+{
+    const double INF = numeric_limits<double>::infinity();
+    int size = (int)w.size();
+    for (int i = 1; i < size; ++i)
+        for (int j = i + 1; j < size; ++j)
+            if (w[i][j] == INF || w[j][i] == INF)
+                throw illegalParameterValue(string(who) + ": graph is not complete");
+}
+
 struct TSPResult
 {
     double cost;
@@ -90,6 +104,7 @@ inline TSPResult solveTSPBrute(arrayWGraph<double>& g)
     TSPResult res;
     if (n <= 1) { if (n == 1) res.tour.push_back(1); return res; }
     vector<vector<double> > w = weightMatrix(g);
+    requireComplete(w, "solveTSPBrute");
     vector<int> p;
     for (int v = 2; v <= n; ++v) p.push_back(v);
     sort(p.begin(), p.end());
@@ -128,6 +143,7 @@ inline TSPResult solveTSP(arrayWGraph<double>& g)
         throw illegalParameterValue("TSP DP: number of customers must be <= 18");
 
     vector<vector<double> > w = weightMatrix(g);
+    requireComplete(w, "solveTSP");
     const double INF = numeric_limits<double>::infinity();
     int S = 1 << m;
     vector<double> dp((size_t)S * m, INF);
@@ -192,6 +208,7 @@ inline TSPResult solveTSPNN2Opt(arrayWGraph<double>& g)
     if (n <= 1) { if (n == 1) res.tour.push_back(1); return res; }
 
     vector<vector<double> > w = weightMatrix(g);
+    requireComplete(w, "solveTSPNN2Opt");
     const double INF = numeric_limits<double>::infinity();
     vector<char> used(n + 1, 0);
     vector<int> tour;
@@ -330,6 +347,7 @@ inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
     }
 
     vector<vector<double> > w = weightMatrix(g);
+    requireComplete(w, "solveVRP");
     const double INF = numeric_limits<double>::infinity();
     int S = 1 << m;
 
@@ -614,6 +632,7 @@ inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& d
     }
 
     vector<vector<double> > w = weightMatrix(g);
+    requireComplete(w, "solveVRPSavings");
     vector<double> dem(m);
     double totalDemand = 0.0;
     for (int i = 0; i < m; ++i)

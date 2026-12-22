@@ -15,7 +15,7 @@ tests/
   test_lazy.cpp          # 45 项：懒重建、纯改权不重建、活迭代器读新权值、失效检测、eager策略、策略切换
   test_cycle.cpp         # 16 项：规定cycle()的边界、树/环/非连通图
   test_cycle_iter.cpp    # 310 项：规定cycle()/cycleIterative()/cycleRecursive()随机对拍并查集、n=100000长链
-  test_logistics.cpp     # 157 项：TSP对拍、精确CVRP、状态语义、局部最优性、m=14规模护卫、n=31质量回归
+  test_logistics.cpp     # 162 项：TSP对拍、精确CVRP、状态语义、局部最优性、m=14规模护卫、n=31质量回归
 bench/
   bench_compare.cpp      # 三表示对比：数组懒/即时重建、矩阵、链表
 app/
@@ -29,7 +29,7 @@ docs/
 build/                   # 编译产物（不入库）
 ```
 
-合计自动测试断言：**587 项全部通过**（59 + 45 + 16 + 310 + 157）。`docs/` 下的Markdown与报告初稿保留为优化前草稿，定稿时须与本文及实际源码同步。
+合计自动测试断言：**592 项全部通过**（59 + 45 + 16 + 310 + 162）。`docs/` 下的Markdown与报告初稿保留为优化前草稿，定稿时须与本文及实际源码同步。
 
 ## 编译与运行（当前机器已实测）
 
@@ -58,7 +58,7 @@ checks: 59, failures: 0
 lazy checks: 45, failures: 0
 cycle checks: 16, failures: 0
 cycle extended checks: 310, failures: 0
-logistics checks: 157, failures: 0
+logistics checks: 162, failures: 0
 ```
 
 ## arrayWGraph<T> 接口与本次优化
@@ -110,6 +110,7 @@ enum class VRPStatus {
 
 ## 物流应用函数（src/logistics.h）
 
+- 所有TSP/VRP求解器入口通过`requireComplete`验证完全图前提；手造缺边图会抛`illegalParameterValue`，不会让∞进入DP或让最近邻选中−1。
 - `buildGraphFromPoints(g, pts)`：n 个坐标 → n(n-1)/2 条边的完全加权无向图（一次 buildFromEdges）。
 - `weightMatrix(g)`：经图迭代器读出稠密权阵（缺边INF），O(n²)。
 - `solveTSP(g)`：Held–Karp DP，O(m²2^m)，m=n−1≤18；`solveTSPBrute` 小规模对拍；`solveTSPNN2Opt` 最近邻+2-opt。
@@ -131,7 +132,7 @@ enum class VRPStatus {
 |---|---|
 | arrayWGraph + 懒重建/权值就地刷新/eager/迭代器保护 | ✅ 已实现并测试（59+45项） |
 | 判环规定方法迭代化、递归对照、证明/复杂度 | ✅ 代码与测试310+16项；docs/B文字需同步新命名 |
-| TSP精确/暴力/NN+2opt | ✅ 116→157项物流测试含TSP |
+| TSP精确/暴力/NN+2opt | ✅ 162项物流测试含TSP |
 | 精确CVRP集合划分DP、增强节约法、状态语义 | ✅ 已实现、测试并实测 |
 | README、源码注释、真实输出数据 | ✅ 本文已同步；docs中的Markdown草稿/报告初稿/此前Word手册仍为优化前版本，需按新版本重生成 |
 | 汇报PPT/讲稿/视频 | ⏳ 未完成（需先统一最终代码、报告口径） |

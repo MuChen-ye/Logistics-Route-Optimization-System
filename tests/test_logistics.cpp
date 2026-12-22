@@ -134,6 +134,24 @@ int main()
         try { solveTSP(big); }
         catch (illegalParameterValue&) { thrown = true; }
         CHECK(thrown);
+
+        // Every routing solver accepts only complete graphs; hand-built incomplete
+        // input must throw a clear exception (no +inf DP arithmetic / vertex -1).
+        arrayWGraph<double> incomplete(4);
+        incomplete.insertEdge(1, 2, 1.0);
+        incomplete.insertEdge(2, 3, 1.0);
+        incomplete.insertEdge(3, 4, 1.0);
+        vector<double> zeroDem(5, 0.0);
+        thrown = false; try { solveTSPBrute(incomplete); } catch (illegalParameterValue&) { thrown = true; }
+        CHECK(thrown);
+        thrown = false; try { solveTSP(incomplete); } catch (illegalParameterValue&) { thrown = true; }
+        CHECK(thrown);
+        thrown = false; try { solveTSPNN2Opt(incomplete); } catch (illegalParameterValue&) { thrown = true; }
+        CHECK(thrown);
+        thrown = false; try { solveVRP(incomplete, zeroDem, 2, 10.0); } catch (illegalParameterValue&) { thrown = true; }
+        CHECK(thrown);
+        thrown = false; try { solveVRPSavings(incomplete, zeroDem, 2, 10.0); } catch (illegalParameterValue&) { thrown = true; }
+        CHECK(thrown);
     }
 
     // ---------- CVRP: line instance, 1 depot + 3 customers at x=1,2,3 ----------
