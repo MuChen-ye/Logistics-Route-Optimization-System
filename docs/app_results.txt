@@ -2,30 +2,30 @@
 edges = 15, cycle() = true
 DP     : cost=25.521 ms=0.005 tour=1 -> 4 -> 6 -> 5 -> 3 -> 2 -> 1
 Brute  : cost=25.521 ms=0.004 tour=1 -> 4 -> 6 -> 5 -> 3 -> 2 -> 1
-NN+2opt: cost=25.521 ms=0.033 tour=1 -> 2 -> 3 -> 5 -> 6 -> 4 -> 1
+NN+2opt: cost=25.521 ms=0.032 tour=1 -> 2 -> 3 -> 5 -> 6 -> 4 -> 1
 
 == medium (n=11) ==
 edges = 55
-DP     : cost=342.330 ms=0.227 tour=1 -> 7 -> 8 -> 5 -> 2 -> 6 -> 9 -> 3 -> 11 -> 10 -> 4 -> 1
-NN+2opt: cost=342.330 ms=0.298 gap=0.000%
+DP     : cost=342.330 ms=0.225 tour=1 -> 7 -> 8 -> 5 -> 2 -> 6 -> 9 -> 3 -> 11 -> 10 -> 4 -> 1
+NN+2opt: cost=342.330 ms=0.288 gap=0.000%
 
 == large (n=16) ==
 edges = 120
-DP     : cost=381.402 ms=12.017 tour=1 -> 4 -> 2 -> 15 -> 14 -> 9 -> 10 -> 16 -> 6 -> 7 -> 8 -> 13 -> 12 -> 11 -> 5 -> 3 -> 1
-NN+2opt: cost=381.402 ms=1.211 gap=0.000%
+DP     : cost=381.402 ms=12.057 tour=1 -> 4 -> 2 -> 15 -> 14 -> 9 -> 10 -> 16 -> 6 -> 7 -> 8 -> 13 -> 12 -> 11 -> 5 -> 3 -> 1
+NN+2opt: cost=381.402 ms=1.207 gap=0.000%
 
 == VRP (n=10: depot 1 + 9 customers), K=3, Q=50 ==
-totalCost=435.679 ms=0.196 status=EXACT_OPTIMAL lowerBound=218.694
+totalCost=435.679 ms=0.210 status=EXACT_OPTIMAL lowerBound=218.694
 vehicle 1 load=46 : 1 -> 10 -> 2 -> 9 -> 6 -> 1
 vehicle 2 load=49 : 1 -> 8 -> 3 -> 4 -> 1
 vehicle 3 load=34 : 1 -> 7 -> 5 -> 1
-Multi-start savings + 2-opt/Or-opt/relocate/swap/2-opt*: totalCost=435.679 ms=0.074 status=HEURISTIC_FEASIBLE feasibleStarts=4/7 gapToLB=99.22% gap=0.000%
+Multi-start savings + 2-opt/Or-opt/relocate/swap/2-opt*: totalCost=435.679 ms=0.075 status=HEURISTIC_FEASIBLE feasibleStarts=4/7 gapToLB=99.22% gap=0.000%
 vehicle 1 load=46 : 1 -> 10 -> 2 -> 9 -> 6 -> 1
 vehicle 2 load=49 : 1 -> 4 -> 3 -> 8 -> 1
 vehicle 3 load=34 : 1 -> 5 -> 7 -> 1
 
 == VRP large (n=31: depot 1 + 30 customers), K=4, Q=100 ==
-totalDemand=382.000 totalCost=792.555 ms=1.078 status=HEURISTIC_FEASIBLE lowerBound=405.033 gapToLB=95.68% feasibleStarts=4/7
+totalDemand=382.000 totalCost=792.555 ms=1.074 status=HEURISTIC_FEASIBLE lowerBound=405.033 gapToLB=95.68% feasibleStarts=4/7
 vehicle 1 load=92 stops=7 : 1 -> 23 -> 2 -> 12 -> 18 -> 7 -> 6 -> 14 -> 1
 vehicle 2 load=94 stops=7 : 1 -> 24 -> 8 -> 10 -> 17 -> 22 -> 15 -> 13 -> 1
 vehicle 3 load=100 stops=9 : 1 -> 19 -> 11 -> 27 -> 3 -> 16 -> 31 -> 21 -> 5 -> 25 -> 1

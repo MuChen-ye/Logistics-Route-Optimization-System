@@ -525,8 +525,16 @@ inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
     }
     double bestCost = INF;
     int bestK = -1;
-    int kmin = capacity > 0.0 ? (int)ceil((totalDemand - 1e-9) / capacity) : 1;
-    if (kmin < 1) kmin = 1;
+    // Guard the floating-point ceiling before converting to int.  In particular
+    // totalDemand==0 with a tiny positive capacity would otherwise compute a
+    // huge negative value and make the double-to-int conversion undefined.
+    int kmin = 1;
+    if (capacity > 0.0 && totalDemand > 1e-9)
+    {
+        double requiredRoutes = ceil((totalDemand - 1e-9) / capacity);
+        if (requiredRoutes > (double)kmax) kmin = kmax;
+        else if (requiredRoutes > 1.0) kmin = (int)requiredRoutes;
+    }
     for (int k = kmin; k <= kmax; ++k)     // volume lower bound prunes final candidates
         if (best[k][S - 1] < bestCost) { bestCost = best[k][S - 1]; bestK = k; }
     if (bestK < 0 || bestCost == INF)

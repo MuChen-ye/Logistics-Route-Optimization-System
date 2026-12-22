@@ -208,6 +208,20 @@ int main()
         CHECK(thrown);
         thrown = false; try { solveVRPSavings(incomplete, zeroDem, 2, 10.0); } catch (illegalParameterValue&) { thrown = true; }
         CHECK(thrown);
+
+        // Zero demand with a sub-1e-9 capacity used to make the volume-bound
+        // ceiling produce an out-of-range double-to-int conversion.
+        vector<Point> tinyPts;
+        tinyPts.push_back(Point{0, 0}); tinyPts.push_back(Point{1, 0});
+        tinyPts.push_back(Point{2, 0}); tinyPts.push_back(Point{3, 0});
+        arrayWGraph<double> zeroGraph(4);
+        buildGraphFromPoints(zeroGraph, tinyPts);
+        vector<double> zero4(5, 0.0);
+        VRPResult z = solveVRP(zeroGraph, zero4, 2, 1e-300);
+        CHECK(z.status == VRPStatus::ExactOptimal && z.hasSolution());
+        CHECK(std::isfinite(z.totalCost) && z.totalCost >= 0.0);
+        VRPResult zh = solveVRPSavings(zeroGraph, zero4, 2, 1e-300);
+        CHECK(zh.status == VRPStatus::HeuristicFeasible && zh.hasSolution());
     }
 
     // ---------- CVRP: line instance, 1 depot + 3 customers at x=1,2,3 ----------

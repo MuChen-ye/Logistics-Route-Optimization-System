@@ -45,7 +45,7 @@ tests/
   test_lazy.cpp          # 64项：懒重建、纯改权零重建、失效保护、eager、Adaptive自动切换、迭代器跨析构/赋值存活
   test_cycle.cpp         # 16项：规定cycle()的边界/树/环/非连通图
   test_cycle_iter.cpp    # 310项：cycle()/cycleIterative()/cycleRecursive()随机对拍并查集、n=100000长链
-  test_logistics.cpp     # 195项：TSP对拍/多起点局部最优；精确CVRP独立暴力oracle、m=14规模护卫；多起点节约法/局部最优/状态/下界/n=31回归
+  test_logistics.cpp     # 198项：TSP对拍/多起点局部最优；精确CVRP独立暴力oracle、m=14规模护卫；多起点节约法/局部最优/状态/下界/n=31回归
 bench/
   bench_compare.cpp      # 三表示对比：数组懒/即时重建、矩阵、链表（建图/判边/求度/遍历/理论内存）
   bench_micro.cpp        # 微基准：20万次纯改权；交替拓扑写下Lazy/Eager/Adaptive中位数耗时与重建次数
@@ -55,7 +55,7 @@ docs/                    # 旧版草稿、历史基准CSV、更新后的app_resu
 build/                   # 编译产物（.gitignore忽略）
 ```
 
-自动测试合计：**644项全部通过**（59 + 64 + 16 + 310 + 195）。`docs/`中的Markdown草稿、报告初稿与之前生成的Word手册尚未按本优化版本重写。
+自动测试合计：**647项全部通过**（59 + 64 + 16 + 310 + 198）。`docs/`中的Markdown草稿、报告初稿与之前生成的Word手册尚未按本优化版本重写。
 
 ## 编译与运行（MSYS2 UCRT64 g++ 15.2实测，全部零警告）
 
@@ -84,7 +84,7 @@ checks: 59, failures: 0
 lazy checks: 64, failures: 0
 cycle checks: 16, failures: 0
 cycle extended checks: 310, failures: 0
-logistics checks: 195, failures: 0
+logistics checks: 198, failures: 0
 ```
 
 ## arrayWGraph<T> 使用契约摘要

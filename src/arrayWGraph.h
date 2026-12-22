@@ -440,11 +440,8 @@ public:
     // ---- policy / maintenance helpers (non-virtual) ----
     void flush()
     {
-        if (s->dirty)
-        {
-            rebuild(*s);
-            s->lastRebuildWasRead = false;
-        }
+        if (s->dirty) rebuild(*s);
+        s->lastRebuildWasRead = false;     // explicit flush is not a read-triggered rebuild
     }
 
     int rebuildsDone() const { return s->rebuildCount; }
@@ -475,8 +472,10 @@ public:
     {// Bulk replace edges. Average O(cnt) thanks to hash duplicate lookup.
      // Strong exception safety: build into a fresh temporary State and commit
      // by swap only after the whole batch succeeded.  Live iterators retain
-     // the old State as a safe immutable snapshot.
+        // the old State as a safe immutable snapshot.
         if (cnt < 0) throw illegalParameterValue("negative edge count");
+        if (cnt > 0 && (u == NULL || v == NULL || w == NULL))
+            throw illegalParameterValue("null edge array");
         arrayWGraph<T> tmp(s->n, s->policy);
         tmp.s->rebuildCount = s->rebuildCount;
         tmp.s->edgePos.reserve(cnt * 2 + 8);
