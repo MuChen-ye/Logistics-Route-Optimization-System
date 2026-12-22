@@ -23,13 +23,15 @@
 **精确TSP/CVRP `src/logistics.h`**
 
 - 所有TSP/VRP入口先`requireComplete`：缺边手造图抛明确异常，不让∞进入DP或最近邻越界。
-- Held–Karp TSP与精确CVRP的parent数组由`int`压缩为`signed char`（m≤18/14足够），降低DP内存。
-- `solveTSPNN2Opt`升级为**确定性多起点NN+2-opt+Or-opt**：n≤65尝试每个客户作第一个客户（更大n前64个），每条路线2-opt与链长1..3 Or-opt（含反向）交替下降至局部最优。
-- `solveVRP`（m≤14）用**集划分DP**替代标号枚举：先对客户子集做Held–Karp得满足容量的`routeCost[S]`，再固定最低位客户锚点做无标号划分DP，消除K!重复；按容量下界`ceil(totalDemand/Q)`筛选最终k。时间`O(m²2^m+K·3^m)`，空间`O((K+m)2^m)`；m14,K4约15ms（旧约1320ms，约86倍），最优值相同381.028。
-- `solveVRPSavings`升级为**多起点参数化节约法+VND局部搜索**：
+- Held–Karp TSP与精确CVRP的parent数组由`int`压缩为`signed char`（m≤18/16足够），降低DP内存。
+- `solveTSPNN2Opt`升级为**确定性多起点NN/最便宜插入+2-opt+Or-opt**：n≤65尝试每个客户作NN第一个客户（更大n前64个），另加最近仓库客户、最远仓库客户作种子的最便宜插入构造；每条路线2-opt与链长1..5 Or-opt（含反向）交替下降至局部最优。
+- `solveVRP`（m≤16）用**集划分DP**替代标号枚举：先对客户子集做Held–Karp得满足容量的`routeCost[S]`，再固定最低位客户锚点做无标号划分DP，消除K!重复；按容量下界`ceil(totalDemand/Q)`筛选最终k。时间`O(m²2^m+K·3^m)`，空间`O((K+m)2^m)`。同机m14,K4约15ms；m15,K4约41ms；m16,K4约109ms、m16,K16约242ms，因此上限由14提高到16。
+- `solveVRPSavings`升级为**多起点参数化节约法/最便宜插入+VND+ILS迭代局部搜索**：
   - λ∈{0.4,0.6,0.8,1.0,1.2,1.5,2.0}，节约值`d0i+d0j−λ·dij`；λ=1即经典节约法。
+  - 另加3个确定性顺序最便宜插入起点：新路线分别以“离仓库最远客户、最近客户、最大需求客户”为种子；总共尝试10个起点。
   - 所有正节约持续合并到不能合并，不在路线数刚降到K时停；更少车辆合法且可继续降费。
-  - 每个可行起点做路线内2-opt、Or-opt（链长1..3两种方向）、跨路线广义relocate（链长1..3）、swap(1,1)、**2-opt\***尾部交换，直至各邻域均无改进；多个起点取最好。
+  - 每个可行起点做路线内2-opt、Or-opt（链长1..5两种方向）、跨路线广义relocate（链长1..5）、swap(1,1)、**2-opt\***尾部交换，直至各邻域均无改进。swap和relocate的候选成本用对称边差**O(1)增量计算**，不再复制路线整条重算；通过200组随机路线与完整重算结果的单调下降/容量/访问合法性校验。
+  - 对当前最好解做**ILS迭代局部搜索**：固定随机种子，每轮随机做2～3次容量合法的swap扰动（含路线内顺序扰动），再完整VND；32轮中严格降费才接受，记录`ilsRounds/ilsImprovements`。
   - `VRPResult`显式`status/note/lowerBound/startsTried/startsFeasible/hasSolution()/isExact()`。总需求>KQ或单车>Q返回`Infeasible`（证明）；所有起点未压到K辆返回`HeuristicFailed`且注明“不证明不可行”；可行启发解为`HeuristicFeasible`，精确为`ExactOptimal`。
   - 质量指标：`lowerBound`取度数弛豫界与MST界的较大值，二者对对称CVRP均有效但较松；`vrpGapToLowerBoundPercent(cost,lb)`为到该下界的相对差距，是真实最优gap的上界，不能当成精确gap。
 
@@ -45,7 +47,7 @@ tests/
   test_lazy.cpp          # 64项：懒重建、纯改权零重建、失效保护、eager、Adaptive自动切换、迭代器跨析构/赋值存活
   test_cycle.cpp         # 16项：规定cycle()的边界/树/环/非连通图
   test_cycle_iter.cpp    # 310项：cycle()/cycleIterative()/cycleRecursive()随机对拍并查集、n=100000长链
-  test_logistics.cpp     # 198项：TSP对拍/多起点局部最优；精确CVRP独立暴力oracle、m=14规模护卫；多起点节约法/局部最优/状态/下界/n=31回归
+  test_logistics.cpp     # 200项：TSP对拍/多起点局部最优；精确CVRP独立暴力oracle、m=16规模护卫；多起点节约/插入/ILS/状态/下界回归
 bench/
   bench_compare.cpp      # 三表示对比：数组懒/即时重建、矩阵、链表（建图/判边/求度/遍历/理论内存）
   bench_micro.cpp        # 微基准：20万次纯改权；交替拓扑写下Lazy/Eager/Adaptive中位数耗时与重建次数
@@ -55,7 +57,7 @@ docs/                    # 旧版草稿、历史基准CSV、更新后的app_resu
 build/                   # 编译产物（.gitignore忽略）
 ```
 
-自动测试合计：**647项全部通过**（59 + 64 + 16 + 310 + 198）。`docs/`中的Markdown草稿、报告初稿与之前生成的Word手册尚未按本优化版本重写。
+自动测试合计：**649项全部通过**（59 + 64 + 16 + 310 + 200）。`docs/`中的Markdown草稿、报告初稿与之前生成的Word手册尚未按本优化版本重写。
 
 ## 编译与运行（MSYS2 UCRT64 g++ 15.2实测，全部零警告）
 
@@ -84,7 +86,7 @@ checks: 59, failures: 0
 lazy checks: 64, failures: 0
 cycle checks: 16, failures: 0
 cycle extended checks: 310, failures: 0
-logistics checks: 198, failures: 0
+logistics checks: 200, failures: 0
 ```
 
 ## arrayWGraph<T> 使用契约摘要
@@ -120,11 +122,11 @@ logistics checks: 198, failures: 0
 
 **物流算法（app/main与tests）**
 
-- TSP small n=6：DP=Brute=NN+2opt=25.521；medium n=11：DP=启发式=342.330；large n=16：DP=启发式=381.402，DP约12ms，多起点启发式约1.2ms；启发式解通过2-opt与Or-opt局部最优断言。样例上恰命中同一最优值不构成一般最优保证。
-- CVRP n=10,K=3,Q=50：精确435.679（约0.20ms，EXACT_OPTIMAL）；多起点启发式435.679（约0.08ms，HEURISTIC_FEASIBLE，4/7起点可行，对精确gap=0%）。
-- CVRP n=31,K=4,Q=100：增强启发式**792.555**（约1.08ms，4/7起点可行，四车装载92/94/100/96，总需求382），较最初纯节约法798.186降低5.631（约0.71%）；启发式下界405.033，gapToLB≈95.68%（界较松，仅作质量指标）。
-- 小规模CVRP精确性：除已知算例外，8组m=5/6随机实例与测试内独立暴力oracle（枚举K^m分配+各组全排列）逐个一致；m14,K4护卫测试约15ms。
-- 启发式边界测试：一个实例λ=1经典节约法失败但多起点成功；另一个实例7个起点全部`HeuristicFailed`而精确解36.2735存在，状态明确不冒充不可行。
+- TSP small n=6：DP=Brute=多起点启发式=25.521；medium n=11：DP=启发式=342.330；large n=16：DP=启发式=381.402，DP约12ms，多起点启发式约2.2ms；启发式解通过2-opt与Or-opt局部最优断言。样例上恰命中同一最优值不构成一般最优保证。
+- CVRP n=10,K=3,Q=50：精确435.679（约0.20ms，EXACT_OPTIMAL）；多起点启发式435.679（约0.7ms，HEURISTIC_FEASIBLE，7/10起点可行，ILS 0/32改进，对精确gap=0%）。
+- CVRP n=31,K=4,Q=100：最终启发式**787.094**（约16ms，7/10起点可行，ILS在32轮中有1轮严格改进；四车装载94/99/89/100，总需求382），较上一版792.555再降5.461（约0.69%），较最初纯节约法798.186累计降低11.092（约1.39%）；启发式下界405.033，gapToLB≈94.33%（界较松，仅作质量指标）。
+- 小规模CVRP精确性：除已知算例外，8组m=5/6随机实例与测试内独立暴力oracle（枚举K^m分配+各组全排列）逐个一致；最大规模护卫测试已提升到m=16,K=4约109ms。
+- 启发式边界测试：一个实例λ=1经典节约法失败但多起点成功；另一个更难的实例10个起点全部`HeuristicFailed`而精确解43.8866存在，状态明确不冒充不可行。
 
 ## 官方头文件最小修补与本项目新增
 
@@ -137,9 +139,9 @@ logistics checks: 198, failures: 0
 |---|---|
 | 图结构、哈希索引、紧凑Arc、shared State、自适应策略 | ✅ 代码+测试59/64项 |
 | 判环迭代化、递归对照、深链/随机对拍 | ✅ 代码+测试16/310项 |
-| TSP精确/多起点NN+2opt+Or-opt、parent压缩 | ✅ 测试含局部最优与对拍 |
+| TSP精确/多起点NN＋最便宜插入+2opt+Or-opt(1..5)、parent压缩 | ✅ 测试含局部最优与对拍 |
 | CVRP精确集划分DP/MST+度数下界/暴力oracle/规模护卫 | ✅ 测试通过 |
-| CVRP多起点参数化节约法+2-opt/Or-opt/relocate/swap/2-opt* | ✅ n31改进至792.555，状态语义完整 |
+| CVRP多起点节约/插入+VND+ILS、O(1)增量delta、精确上限m=16 | ✅ n31改进至787.094，状态语义完整 |
 | 微基准与三表示基准 | ✅ 零警告运行核验 |
 | 报告/PPT/讲稿/Word手册同步 | ⏳ 旧稿仍是优化前版本，代码冻结后统一重生成；PPT/讲稿尚未完成 |
 

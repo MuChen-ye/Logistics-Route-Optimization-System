@@ -150,9 +150,10 @@ int main()
         Clock::time_point t1 = Clock::now();
         VRPResult hv = solveVRPSavings(g, dem, 3, 50.0);
         double tS = msSince(t1);
-        cout << "Multi-start savings + 2-opt/Or-opt/relocate/swap/2-opt*: totalCost=" << hv.totalCost
+        cout << "Multi-start savings/insertion + VND(2-opt/Or-opt/relocate/swap/2-opt*) + ILS: totalCost=" << hv.totalCost
              << " ms=" << tS << " status=" << vrpStatusName(hv.status)
              << " feasibleStarts=" << hv.startsFeasible << "/" << hv.startsTried
+             << " ILSimproved=" << hv.ilsImprovements << "/" << hv.ilsRounds
              << " gapToLB=" << setprecision(2) << vrpGapToLowerBoundPercent(hv.totalCost, hv.lowerBound) << "%"
              << setprecision(3);
         if (hv.hasSolution() && v.hasSolution() && v.totalCost > 0.0)
@@ -188,7 +189,8 @@ int main()
              << " lowerBound=" << hv.lowerBound
              << " gapToLB=" << setprecision(2) << vrpGapToLowerBoundPercent(hv.totalCost, hv.lowerBound) << "%"
              << setprecision(3)
-             << " feasibleStarts=" << hv.startsFeasible << "/" << hv.startsTried << endl;
+             << " feasibleStarts=" << hv.startsFeasible << "/" << hv.startsTried
+             << " ILSimproved=" << hv.ilsImprovements << "/" << hv.ilsRounds << endl;
         if (!hv.hasSolution())
         {
             cout << "note: " << hv.note << endl;

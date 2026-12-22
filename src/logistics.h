@@ -15,6 +15,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <random>
 #include "arrayWGraph.h"
 
 using namespace std;
@@ -203,11 +204,51 @@ inline TSPResult solveTSP(arrayWGraph<double>& g)
     return res;
 }
 
-// ---------- heuristic: multi-start nearest neighbour + 2-opt + Or-opt ----------
-// Deterministic multi-start: for n<=65 every customer is tried once as the
-// first customer after the depot; for larger n the first 64 customers are used.
-// Each NN tour is polished by 2-opt and Or-opt (relocate chains of 1..3
-// customers, both orientations) until neither improves.  Still a heuristic.
+// Cheapest-insertion construction starting from depot -> seed -> depot.
+static inline vector<int> cheapestInsertionTour(const vector<vector<double> >& w, int seed)
+{
+    int n = (int)w.size() - 1;
+    const double INF = numeric_limits<double>::infinity();
+    vector<char> used(n + 1, 0);
+    vector<int> tour;
+    tour.reserve(n + 1);
+    tour.push_back(1); tour.push_back(seed); tour.push_back(1);
+    used[1] = used[seed] = 1;
+    for (int step = 2; step < n; ++step)
+    {
+        int bestV = -1, bestPos = -1;
+        double bestDelta = INF;
+        for (int v = 2; v <= n; ++v)
+        {
+            if (used[v]) continue;
+            for (int pos = 1; pos < (int)tour.size(); ++pos)
+            {
+                int a = tour[pos - 1], b = tour[pos];
+                double delta = w[a][v] + w[v][b] - w[a][b];
+                if (delta < bestDelta - 1e-12)
+                {
+                    bestDelta = delta; bestV = v; bestPos = pos;
+                }
+            }
+        }
+        vector<int> next;
+        next.reserve(tour.size() + 1);
+        for (int i = 0; i < (int)tour.size(); ++i)
+        {
+            if (i == bestPos) next.push_back(bestV);
+            next.push_back(tour[i]);
+        }
+        tour.swap(next);
+        used[bestV] = 1;
+    }
+    return tour;
+}
+
+// ---------- heuristic: multi-start NN/cheapest-insertion + 2-opt + Or-opt ----------
+// Deterministic starts: NN from every possible first customer (n<=65; first 64
+// for larger n), plus cheapest insertion seeded at the nearest-to-depot and
+// farthest-from-depot customers.  Each tour is polished by 2-opt and Or-opt
+// (relocate chains 1..5, both orientations) until neither improves.
 inline TSPResult solveTSPNN2Opt(arrayWGraph<double>& g)
 {
     int n = g.numberOfVertices();
@@ -221,30 +262,49 @@ inline TSPResult solveTSPNN2Opt(arrayWGraph<double>& g)
     double bestCost = INF;
     vector<int> bestTour;
 
-    for (int off = 0; off < maxStarts; ++off)
+    vector<int> startFirsts;
+    for (int off = 0; off < maxStarts; ++off) startFirsts.push_back(2 + off);
+    // Two additional construction starts: cheapest insertion seeded nearest/farthest.
+    int nearSeed = 2, farSeed = 2;
+    for (int v = 3; v <= n; ++v)
     {
-        int first = 2 + off;
+        if (w[1][v] < w[1][nearSeed]) nearSeed = v;
+        if (w[1][v] > w[1][farSeed]) farSeed = v;
+    }
+    startFirsts.push_back(nearSeed);
+    startFirsts.push_back(farSeed);
+
+    for (size_t si = 0; si < startFirsts.size(); ++si)
+    {
+        int first = startFirsts[si];
         vector<char> used(n + 1, 0);
         vector<int> tour;
-        tour.reserve(n + 1);
-        used[1] = 1;
-        tour.push_back(1);
-        used[first] = 1;
-        tour.push_back(first);
-        int cur = first;
-        for (int step = 2; step < n; ++step)
+        if (si < (size_t)maxStarts)
         {
-            int best = -1;
-            double bd = INF;
-            for (int v = 2; v <= n; ++v)
-                if (!used[v] && w[cur][v] < bd) { bd = w[cur][v]; best = v; }
-            if (best == -1)
-                throw illegalParameterValue("solveTSPNN2Opt: graph is not complete");
-            used[best] = 1;
-            tour.push_back(best);
-            cur = best;
+            tour.reserve(n + 1);
+            used[1] = 1;
+            tour.push_back(1);
+            used[first] = 1;
+            tour.push_back(first);
+            int cur = first;
+            for (int step = 2; step < n; ++step)
+            {
+                int best = -1;
+                double bd = INF;
+                for (int v = 2; v <= n; ++v)
+                    if (!used[v] && w[cur][v] < bd) { bd = w[cur][v]; best = v; }
+                if (best == -1)
+                    throw illegalParameterValue("solveTSPNN2Opt: graph is not complete");
+                used[best] = 1;
+                tour.push_back(best);
+                cur = best;
+            }
+            tour.push_back(1);
         }
-        tour.push_back(1);
+        else
+        {
+            tour = cheapestInsertionTour(w, first);
+        }
 
         bool improved = true;
         while (improved)
@@ -350,9 +410,11 @@ struct VRPResult
     string note;                       // human-readable meaning of status / limitation
     int startsTried;                   // heuristic: number of parameterized starts attempted
     int startsFeasible;                // heuristic: starts that produced <=K routes
+    int ilsRounds;                     // heuristic: ILS perturbation rounds attempted
+    int ilsImprovements;               // heuristic: rounds that improved the global best
     VRPResult() : totalCost(numeric_limits<double>::infinity()), lowerBound(0.0),
                   status(VRPStatus::Infeasible), note("not solved"),
-                  startsTried(0), startsFeasible(0) {}
+                  startsTried(0), startsFeasible(0), ilsRounds(0), ilsImprovements(0) {}
     bool hasSolution() const
     {
         return status == VRPStatus::ExactOptimal || status == VRPStatus::HeuristicFeasible;
@@ -381,7 +443,7 @@ static inline vector<int> buildRouteFromMask(int mask, int endJ,
 }
 
 // demand is 1-based (size n+1); demand[1] (depot) is ignored.
-// K identical vehicles of capacity Q; exact for small m <= 14 customers.
+// K identical vehicles of capacity Q; exact for small m <= 16 customers.
 //
 // Improvement over labeled assignment enumeration (O(K^m)):
 //   Stage 1: Held-Karp DP once -> routeCost[S] for every customer subset S.
@@ -403,8 +465,8 @@ inline VRPResult solveVRP(arrayWGraph<double>& g, const vector<double>& demand,
     res.status = VRPStatus::Infeasible;
     if (K < 1) throw illegalParameterValue("VRP: K must be >= 1");
     if (m < 0) throw illegalParameterValue("VRP: invalid number of vertices");
-    if (m > 14)
-        throw illegalParameterValue("VRP: number of customers must be <= 14");
+    if (m > 16)
+        throw illegalParameterValue("VRP: number of customers must be <= 16");
     if ((int)demand.size() < n + 1)
         throw illegalParameterValue("VRP: demand array is too short");
     if (m == 0)
@@ -606,7 +668,7 @@ static inline bool polishRoute2Opt(vector<int>& r, const vector<vector<double> >
     return any;
 }
 
-// Or-opt: relocate a consecutive chain of 1..3 customers (either orientation)
+// Or-opt: relocate a consecutive chain of 1..5 customers (either orientation)
 // to another position of the same closed tour.  First-improvement descent.
 static inline bool improveTourOrOpt(vector<int>& tour, const vector<vector<double> >& w)
 {
@@ -618,7 +680,7 @@ static inline bool improveTourOrOpt(vector<int>& tour, const vector<vector<doubl
     while (restart)
     {
         restart = false;
-        int maxLen = customers - 1 < 3 ? customers - 1 : 3;
+        int maxLen = customers - 1 < 5 ? customers - 1 : 5;
         for (int len = 1; len <= maxLen && !restart; ++len)
         {
             for (int i = 1; i + len - 1 <= customers && !restart; ++i)
@@ -658,53 +720,69 @@ static inline bool improveTourOrOpt(vector<int>& tour, const vector<vector<doubl
     return any;
 }
 
-// Generalized inter-route Or-opt relocate: move a chain of 1..3 consecutive
+// Generalized inter-route Or-opt relocate: move a chain of 1..5 consecutive
 // customers (either orientation) from route a to any insertion position of
 // route b, respecting capacity.  First-improvement; returns true after one move.
+// Candidate evaluation uses O(1) symmetric edge deltas instead of copying both
+// routes and recomputing their full costs; routes are materialized only on accept.
 static inline bool relocateOnce(vector<vector<int> >& routes, vector<double>& loads,
                                 const vector<double>& dem, double capacity,
                                 const vector<vector<double> >& w)
 {
     int K = (int)routes.size();
-    for (int len = 1; len <= 3; ++len)
+    const vector<int> emptyRoute(2, 1);       // depot -> depot for an unused vehicle
+    for (int len = 1; len <= 5; ++len)
     {
         for (int a = 0; a < K; ++a)
         {
             if (routes[a].empty()) continue;
             int customers = (int)routes[a].size() - 2;
+            if (len > customers) continue;
             for (int pa = 1; pa + len - 1 <= customers; ++pa)
             {
-                vector<int> chain(routes[a].begin() + pa, routes[a].begin() + pa + len);
+                int prevA = routes[a][pa - 1];
+                int first = routes[a][pa];
+                int last = routes[a][pa + len - 1];
+                int nextA = routes[a][pa + len];
+                // removing internal chain edges cancels with re-inserting the
+                // same undirected chain (order reversed still has equal weight)
+                double removeDelta = w[prevA][nextA] - w[prevA][first] - w[last][nextA];
                 double need = 0.0;
-                for (int t = 0; t < len; ++t) need += dem[chain[t] - 2];
-                vector<int> na;
-                na.reserve(routes[a].size() - len);
-                for (int k = 0; k < (int)routes[a].size(); ++k)
-                    if (k < pa || k >= pa + len) na.push_back(routes[a][k]);
-                if (na.size() == 2) na.clear();     // only depot-duplicates remain -> unused
+                for (int t = 0; t < len; ++t) need += dem[routes[a][pa + t] - 2];
                 for (int b = 0; b < K; ++b)
                 {
                     if (b == a) continue;
                     if (loads[b] + need > capacity + 1e-9) continue;
-                    vector<int> nb = routes[b].empty() ? vector<int>{1, 1} : routes[b];
-                    double oldCost = routeOrZeroCost(routes[a], w) + routeOrZeroCost(routes[b], w);
+                    const vector<int>& nb = routes[b].empty() ? emptyRoute : routes[b];
                     for (int rev = 0; rev < (len > 1 ? 2 : 1); ++rev)
                     {
-                        vector<int> ch = chain;
-                        if (rev) reverse(ch.begin(), ch.end());
+                        int insFirst = rev ? last : first;
+                        int insLast = rev ? first : last;
                         for (int pb = 1; pb < (int)nb.size(); ++pb)
                         {
-                            vector<int> cand;
-                            cand.reserve(nb.size() + ch.size());
-                            for (int i = 0; i < (int)nb.size(); ++i)
+                            int prevB = nb[pb - 1], nextB = nb[pb];
+                            double delta = removeDelta
+                                         + w[prevB][insFirst] + w[insLast][nextB] - w[prevB][nextB];
+                            if (delta < -1e-12)
                             {
-                                if (i == pb)
-                                    for (int t = 0; t < (int)ch.size(); ++t) cand.push_back(ch[t]);
-                                cand.push_back(nb[i]);
-                            }
-                            double newCost = routeOrZeroCost(na, w) + tourCost(cand, w);
-                            if (newCost + 1e-12 < oldCost)
-                            {
+                                vector<int> na;
+                                na.reserve(routes[a].size() - len);
+                                for (int k = 0; k < (int)routes[a].size(); ++k)
+                                    if (k < pa || k >= pa + len) na.push_back(routes[a][k]);
+                                if (na.size() == 2) na.clear();
+                                vector<int> cand;
+                                cand.reserve(nb.size() + len);
+                                for (int i = 0; i < (int)nb.size(); ++i)
+                                {
+                                    if (i == pb)
+                                    {
+                                        if (!rev)
+                                            for (int t = 0; t < len; ++t) cand.push_back(routes[a][pa + t]);
+                                        else
+                                            for (int t = len - 1; t >= 0; --t) cand.push_back(routes[a][pa + t]);
+                                    }
+                                    cand.push_back(nb[i]);
+                                }
                                 routes[a] = na;
                                 routes[b] = cand;
                                 loads[a] -= need;
@@ -721,6 +799,8 @@ static inline bool relocateOnce(vector<vector<int> >& routes, vector<double>& lo
     return false;
 }
 
+// Swap one customer between two routes.  Cost change touches only the four
+// edges adjacent to the two swapped positions, evaluated in O(1) without copies.
 static inline bool swapOnce(vector<vector<int> >& routes, vector<double>& loads,
                             const vector<double>& dem, double capacity,
                             const vector<vector<double> >& w)
@@ -740,15 +820,14 @@ static inline bool swapOnce(vector<vector<int> >& routes, vector<double>& loads,
                     double la = loads[a] - da + db;
                     double lb = loads[b] - db + da;
                     if (la > capacity + 1e-9 || lb > capacity + 1e-9) continue;
-                    vector<int> na = routes[a], nb = routes[b];
-                    na[pa] = cb;
-                    nb[pb] = ca;
-                    double oldCost = tourCost(routes[a], w) + tourCost(routes[b], w);
-                    double newCost = tourCost(na, w) + tourCost(nb, w);
-                    if (newCost + 1e-12 < oldCost)
+                    int prevA = routes[a][pa - 1], nextA = routes[a][pa + 1];
+                    int prevB = routes[b][pb - 1], nextB = routes[b][pb + 1];
+                    double delta = (w[prevA][cb] + w[cb][nextA] - w[prevA][ca] - w[ca][nextA])
+                                 + (w[prevB][ca] + w[ca][nextB] - w[prevB][cb] - w[cb][nextB]);
+                    if (delta < -1e-12)
                     {
-                        routes[a] = na;
-                        routes[b] = nb;
+                        routes[a][pa] = cb;
+                        routes[b][pb] = ca;
                         loads[a] = la;
                         loads[b] = lb;
                         return true;
@@ -805,6 +884,117 @@ static inline bool twoOptStarOnce(vector<vector<int> >& routes, vector<double>& 
         }
     }
     return false;
+}
+
+// ---------------------------------------------------------------------------
+// Shared variable-neighborhood descent and deterministic construction starts.
+// ---------------------------------------------------------------------------
+static inline void polishVRPSolution(vector<vector<int> >& routes, vector<double>& loads,
+                                     const vector<double>& dem, double capacity,
+                                     const vector<vector<double> >& w)
+{
+    int K = (int)routes.size();
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        for (int k = 0; k < K; ++k)
+        {
+            if (routes[k].empty()) continue;
+            bool intra = true;
+            while (intra)
+            {
+                intra = false;
+                if (polishRoute2Opt(routes[k], w)) { intra = true; changed = true; }
+                if (improveTourOrOpt(routes[k], w)) { intra = true; changed = true; }
+            }
+        }
+        if (relocateOnce(routes, loads, dem, capacity, w)) { changed = true; continue; }
+        if (swapOnce(routes, loads, dem, capacity, w)) { changed = true; continue; }
+        if (twoOptStarOnce(routes, loads, dem, capacity, w)) { changed = true; continue; }
+    }
+}
+
+// Deterministic sequential cheapest-insertion construction.
+// mode 0: new route seeded by farthest customer from depot
+// mode 1: new route seeded by nearest customer to depot
+// mode 2: new route seeded by largest demand (ties: farthest)
+// Each route is filled by repeatedly inserting the unrouted customer with the
+// smallest insertion delta that still fits.  Returns false if this greedy
+// construction cannot serve all customers within K vehicles (not infeasibility).
+static inline bool buildCheapestInsertion(const vector<vector<double> >& w,
+                                          const vector<double>& dem, int K,
+                                          double capacity, int mode,
+                                          vector<vector<int> >& outRoutes,
+                                          vector<double>& outLoads)
+{
+    int m = (int)dem.size();
+    const double INF = numeric_limits<double>::infinity();
+    outRoutes.assign(K, vector<int>());
+    outLoads.assign(K, 0.0);
+    if (m == 0) return true;
+    vector<char> used(m, 0);
+    int remaining = m;
+    for (int r = 0; r < K && remaining > 0; ++r)
+    {
+        int seed = -1;
+        double bestScore = -INF;
+        for (int i = 0; i < m; ++i)
+        {
+            if (used[i]) continue;
+            double score;
+            if (mode == 0) score = w[1][i + 2];
+            else if (mode == 1) score = -w[1][i + 2];
+            else score = dem[i] * 100000.0 + w[1][i + 2];
+            if (seed == -1 || score > bestScore)
+            {
+                seed = i;
+                bestScore = score;
+            }
+        }
+        vector<int> route;
+        route.reserve(m + 2);
+        route.push_back(1);
+        route.push_back(seed + 2);
+        route.push_back(1);
+        used[seed] = 1;
+        --remaining;
+        double load = dem[seed];
+        while (true)
+        {
+            int bestV = -1, bestPos = -1;
+            double bestDelta = INF;
+            for (int v = 0; v < m; ++v)
+            {
+                if (used[v]) continue;
+                if (load + dem[v] > capacity + 1e-9) continue;
+                for (int pos = 1; pos < (int)route.size(); ++pos)
+                {
+                    int a = route[pos - 1], b = route[pos];
+                    double delta = w[a][v + 2] + w[v + 2][b] - w[a][b];
+                    if (delta < bestDelta - 1e-12)
+                    {
+                        bestDelta = delta; bestV = v; bestPos = pos;
+                    }
+                }
+            }
+            if (bestV < 0) break;
+            vector<int> next;
+            next.reserve(route.size() + 1);
+            for (int i = 0; i < (int)route.size(); ++i)
+            {
+                if (i == bestPos) next.push_back(bestV + 2);
+                next.push_back(route[i]);
+            }
+            route.swap(next);
+            used[bestV] = 1;
+            load += dem[bestV];
+            --remaining;
+        }
+        outRoutes[r] = route;
+        outLoads[r] = load;
+    }
+    return remaining == 0;
 }
 
 // Build one Clarke-Wright solution for a given route-shape parameter lambda:
@@ -894,13 +1084,53 @@ static inline bool buildSavingsForLambda(const vector<vector<double> >& w,
     return true;
 }
 
-// Multi-start parameterized Clarke-Wright + variable-neighborhood descent.
-// Starts: lambda in {0.4,0.6,0.8,1.0,1.2,1.5,2.0} (lambda=1 is classic savings).
-// Each feasible start is polished to local optimality under:
-//   intra-route 2-opt, Or-opt chains of 1..3 customers (both orientations),
-//   inter-route Or-opt relocate (chains 1..3), swap(1,1), 2-opt* tail exchange.
-// Returns the best feasible solution found. Still heuristic: no optimality or
-// approximation-ratio guarantee. Failure on all starts => HeuristicFailed.
+// Random feasible swap used as an ILS perturbation: either swap two customers
+// inside one route or between two routes when both capacity checks pass.
+static inline bool randomSwapPerturb(vector<vector<int> >& routes, vector<double>& loads,
+                                     const vector<double>& dem, double capacity,
+                                     mt19937& rng)
+{
+    vector<pair<int, int> > pos;
+    for (int k = 0; k < (int)routes.size(); ++k)
+        for (int p = 1; p + 1 < (int)routes[k].size(); ++p)
+            pos.push_back(make_pair(k, p));
+    if (pos.size() < 2) return false;
+    for (int tries = 0; tries < 60; ++tries)
+    {
+        size_t i1 = (size_t)(rng() % pos.size());
+        size_t i2 = (size_t)(rng() % (pos.size() - 1));
+        if (i2 >= i1) ++i2;
+        int a = pos[i1].first, pa = pos[i1].second;
+        int b = pos[i2].first, pb = pos[i2].second;
+        if (a == b)
+        {
+            swap(routes[a][pa], routes[a][pb]);   // intra-route order perturbation
+            return true;
+        }
+        int ca = routes[a][pa], cb = routes[b][pb];
+        double da = dem[ca - 2], db = dem[cb - 2];
+        double la = loads[a] - da + db;
+        double lb = loads[b] - db + da;
+        if (la > capacity + 1e-9 || lb > capacity + 1e-9) continue;
+        routes[a][pa] = cb;
+        routes[b][pb] = ca;
+        loads[a] = la;
+        loads[b] = lb;
+        return true;
+    }
+    return false;
+}
+
+// Multi-start parameterized Clarke-Wright + cheapest-insertion starts
+// + variable-neighborhood descent + iterated local search (ILS).
+// Starts (10 total): lambda in {0.4,0.6,0.8,1.0,1.2,1.5,2.0}, plus three
+// deterministic cheapest-insertion constructions (farthest/nearest/largest
+// demand seed).  Every feasible start is polished under:
+//   intra-route 2-opt, Or-opt chains 1..5 (both orientations),
+//   inter-route Or-opt relocate chains 1..5, swap(1,1), 2-opt* tail exchange.
+// ILS then runs fixed-seed randomized perturbations from the best solution:
+// 2 feasible swaps followed by full VND; a round is kept only if total cost
+// improves.  Still a heuristic: no optimality or approximation guarantee.
 inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& demand,
                                  int K, double capacity)
 {
@@ -909,7 +1139,7 @@ inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& d
     VRPResult res;
     res.totalCost = numeric_limits<double>::infinity();
     res.status = VRPStatus::HeuristicFailed;
-    res.note = "HEURISTIC_FAILED: all multi-start savings/local-search runs used more than K routes; infeasibility is NOT proven";
+    res.note = "HEURISTIC_FAILED: all multi-start savings/insertion runs used more than K routes; infeasibility is NOT proven";
     if (K < 1) throw illegalParameterValue("VRP: K must be >= 1");
     if (m < 0) throw illegalParameterValue("VRP: invalid number of vertices");
     if ((int)demand.size() < n + 1)
@@ -948,62 +1178,87 @@ inline VRPResult solveVRPSavings(arrayWGraph<double>& g, const vector<double>& d
     }
 
     res.lowerBound = vrpDegreeLowerBound(w);
-    res.startsTried = 7;
+    res.startsTried = 10;                  // 7 lambda savings + 3 insertion variants
     const double lambdas[7] = {0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0};
     double bestCost = numeric_limits<double>::infinity();
     vector<vector<int> > bestRoutes;
     vector<double> bestLoads;
     int foundStarts = 0;
 
-    for (int li = 0; li < 7; ++li)
+    // Evaluate one feasible initial solution after full local-search descent.
+    // (C++11 lambda; captures best state by reference.)
+    auto evaluate = [&](vector<vector<int> >& curRoutes, vector<double>& curLoads)
     {
-        vector<vector<int> > curRoutes;
-        vector<double> curLoads;
-        if (!buildSavingsForLambda(w, dem, K, capacity, lambdas[li], curRoutes, curLoads))
-            continue;
         ++foundStarts;
-
-        // Descend until no move in any built-in neighborhood improves cost.
-        bool changed = true;
-        while (changed)
-        {
-            changed = false;
-            for (int k = 0; k < K; ++k)
-            {
-                if (curRoutes[k].empty()) continue;
-                bool intra = true;
-                while (intra)
-                {
-                    intra = false;
-                    if (polishRoute2Opt(curRoutes[k], w)) { intra = true; changed = true; }
-                    if (improveTourOrOpt(curRoutes[k], w)) { intra = true; changed = true; }
-                }
-            }
-            if (relocateOnce(curRoutes, curLoads, dem, capacity, w)) { changed = true; continue; }
-            if (swapOnce(curRoutes, curLoads, dem, capacity, w)) { changed = true; continue; }
-            if (twoOptStarOnce(curRoutes, curLoads, dem, capacity, w)) { changed = true; continue; }
-        }
-
+        polishVRPSolution(curRoutes, curLoads, dem, capacity, w);
         double total = 0.0;
         for (int k = 0; k < K; ++k)
             if (!curRoutes[k].empty()) total += tourCost(curRoutes[k], w);
         if (total + 1e-12 < bestCost)
         {
             bestCost = total;
-            bestRoutes.swap(curRoutes);
-            bestLoads.swap(curLoads);
+            bestRoutes = curRoutes;
+            bestLoads = curLoads;
         }
+    };
+
+    // Start family 1: seven parameterized savings variants.
+    for (int li = 0; li < 7; ++li)
+    {
+        vector<vector<int> > curRoutes;
+        vector<double> curLoads;
+        if (!buildSavingsForLambda(w, dem, K, capacity, lambdas[li], curRoutes, curLoads))
+            continue;
+        evaluate(curRoutes, curLoads);
+    }
+    // Start family 2: three deterministic cheapest-insertion constructions.
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        vector<vector<int> > curRoutes;
+        vector<double> curLoads;
+        if (!buildCheapestInsertion(w, dem, K, capacity, mode, curRoutes, curLoads))
+            continue;
+        evaluate(curRoutes, curLoads);
     }
 
     if (foundStarts == 0)
         return res;                        // HeuristicFailed, note already set
+
+    // Iterated local search: perturb the best solution with 2 feasible swaps,
+    // re-run full VND, accept only a strict improvement.  Fixed seed makes all
+    // outputs and tests deterministic.
+    const int ILS_ROUNDS = 32;
+    res.ilsRounds = ILS_ROUNDS;
+    mt19937 rng(20261222u);
+    for (int round = 0; round < ILS_ROUNDS; ++round)
+    {
+        vector<vector<int> > trialRoutes = bestRoutes;
+        vector<double> trialLoads = bestLoads;
+        int desired = 2 + (int)(rng() % 2);      // perturb with 2 or 3 random swaps
+        int done = 0;
+        for (int attempts = 0; attempts < 20 && done < desired; ++attempts)
+            if (randomSwapPerturb(trialRoutes, trialLoads, dem, capacity, rng))
+                ++done;
+        if (done == 0) continue;
+        polishVRPSolution(trialRoutes, trialLoads, dem, capacity, w);
+        double total = 0.0;
+        for (int k = 0; k < K; ++k)
+            if (!trialRoutes[k].empty()) total += tourCost(trialRoutes[k], w);
+        if (total + 1e-12 < bestCost)
+        {
+            bestCost = total;
+            bestRoutes.swap(trialRoutes);
+            bestLoads.swap(trialLoads);
+            ++res.ilsImprovements;
+        }
+    }
 
     res.startsFeasible = foundStarts;
     res.totalCost = bestCost;
     res.routes.swap(bestRoutes);
     res.loads.swap(bestLoads);
     res.status = VRPStatus::HeuristicFeasible;
-    res.note = "HEURISTIC_FEASIBLE: multi-start parameterized Clarke-Wright + 2-opt + Or-opt + relocate/swap/2-opt*; optimality not guaranteed";
+    res.note = "HEURISTIC_FEASIBLE: multi-start parameterized savings + cheapest insertion + VND(2-opt/Or-opt/relocate/swap/2-opt*) + ILS; optimality not guaranteed";
     return res;
 }
 

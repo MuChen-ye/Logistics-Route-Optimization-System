@@ -351,7 +351,7 @@ int main()
         CHECK(hv.status == VRPStatus::HeuristicFeasible && hv.hasSolution() && !hv.isExact());
         CHECK(hv.lowerBound > 0.0 && hv.lowerBound <= ex.totalCost + 1e-9);
         CHECK(hv.lowerBound <= hv.totalCost + 1e-9);
-        CHECK(hv.startsTried == 7 && hv.startsFeasible >= 1);
+        CHECK(hv.startsTried == 10 && hv.startsFeasible >= 1 && hv.ilsRounds == 32);
         int visited = 0; double sumLoad = 0.0;
         vector<int> seen(11, 0);
         for (size_t k = 0; k < hv.routes.size(); ++k)
@@ -400,7 +400,7 @@ int main()
         CHECK(!std::isinf(hv.totalCost));
         CHECK(hv.status == VRPStatus::HeuristicFeasible && hv.hasSolution() && !hv.isExact());
         CHECK(hv.lowerBound > 0.0 && hv.lowerBound <= hv.totalCost + 1e-9);
-        CHECK(hv.startsTried == 7 && hv.startsFeasible >= 1);
+        CHECK(hv.startsTried == 10 && hv.startsFeasible >= 1 && hv.ilsRounds == 32);
         int usedVeh = 0; int visited = 0; double sumLoad = 0.0;
         vector<int> seen(32, 0);
         for (size_t k = 0; k < hv.routes.size(); ++k)
@@ -448,25 +448,26 @@ int main()
                                     classicRoutes, classicLoads) == false);
         VRPResult hv = solveVRPSavings(g, dem, 2, 21.0);
         CHECK(hv.status == VRPStatus::HeuristicFeasible && hv.hasSolution());
-        CHECK(hv.startsTried == 7 && hv.startsFeasible >= 1);
+        CHECK(hv.startsTried == 10 && hv.startsFeasible >= 1 && hv.ilsRounds == 32);
         CHECK(hv.totalCost + 1e-9 >= ex.totalCost);
     }
     {
-        // Harder feasible instance: every lambda start fails to pack into K=2
-        // routes, while exact solver still proves optimum 36.2735 exists.
-        // Public heuristic must say HeuristicFailed, never Infeasible.
-        double xx[9] = {5, 3.1, 3.9, 1.8, 2.6, 8.5, 6.1, 7, 0.8};
-        double yy[9] = {3, 5.8, 4.5, 9.7, 1.9, 8.2, 3.4, 6.4, 3.5};
+        // Harder feasible instance (total demand 70 = K*Q): every savings and
+        // cheapest-insertion start fails to pack into K=2 routes, while exact
+        // solver still proves optimum 43.8866 exists.  Public heuristic must say
+        // HeuristicFailed, never Infeasible.
+        double xx[11] = {0.8, 7.5, 2.7, 1.7, 8.1, 6.1, 0.5, 5.4, 6.6, 3.7, 4.7};
+        double yy[11] = {7.7, 3.2, 3.9, 9.1, 9.6, 6.8, 9.5, 3, 2.3, 7, 1.2};
         vector<Point> pts;
-        for (int i = 0; i < 9; ++i) pts.push_back(Point{xx[i], yy[i]});
-        arrayWGraph<double> g(9);
+        for (int i = 0; i < 11; ++i) pts.push_back(Point{xx[i], yy[i]});
+        arrayWGraph<double> g(11);
         buildGraphFromPoints(g, pts);
-        double dd[8] = {4, 6, 7, 5, 5, 9, 6, 4};
-        vector<double> dem(10, 0.0);
-        for (int i = 0; i < 8; ++i) dem[i + 2] = dd[i];
-        VRPResult ex = solveVRP(g, dem, 2, 23.0);
+        double dd[10] = {10, 6, 9, 4, 4, 9, 8, 8, 5, 7};
+        vector<double> dem(12, 0.0);
+        for (int i = 0; i < 10; ++i) dem[i + 2] = dd[i];
+        VRPResult ex = solveVRP(g, dem, 2, 35.0);
         CHECK(ex.status == VRPStatus::ExactOptimal && ex.hasSolution());
-        VRPResult hv = solveVRPSavings(g, dem, 2, 23.0);
+        VRPResult hv = solveVRPSavings(g, dem, 2, 35.0);
         CHECK(hv.status == VRPStatus::HeuristicFailed);
         CHECK(!hv.hasSolution() && std::isinf(hv.totalCost));
         CHECK(hv.note.find("NOT proven") != string::npos);
@@ -501,22 +502,22 @@ int main()
         }
     }
 
-    // ---------- exact CVRP worst-size guard: m=14 customers, K=4 ----------
+    // ---------- exact CVRP raised-size guard: m=16 customers, K=4 ----------
     {
-        const int m14 = 14;
-        vector<Point> pts = makeRandomPoints(m14 + 1, 20261230u);
-        arrayWGraph<double> g(m14 + 1);
+        const int m16 = 16;
+        vector<Point> pts = makeRandomPoints(m16 + 1, 20261230u);
+        arrayWGraph<double> g(m16 + 1);
         buildGraphFromPoints(g, pts);
-        vector<double> dem(m14 + 2, 0.0);
-        for (int c = 2; c <= m14 + 1; ++c) dem[c] = 1.0;
-        VRPResult v = solveVRP(g, dem, 4, 14.0);   // every customer subset fits one vehicle
+        vector<double> dem(m16 + 2, 0.0);
+        for (int c = 2; c <= m16 + 1; ++c) dem[c] = 1.0;
+        VRPResult v = solveVRP(g, dem, 4, 16.0);   // every customer subset fits one vehicle
         CHECK(v.status == VRPStatus::ExactOptimal && v.isExact() && v.hasSolution());
         CHECK(v.routes.size() == 4 && std::isfinite(v.totalCost) && v.totalCost > 0.0);
-        int used = 0; double loadSum = 0.0; vector<int> seen(m14 + 2, 0);
+        int used = 0; double loadSum = 0.0; vector<int> seen(m16 + 2, 0);
         for (size_t k = 0; k < v.routes.size(); ++k)
         {
             loadSum += v.loads[k];
-            CHECK(v.loads[k] <= 14.0 + 1e-9);
+            CHECK(v.loads[k] <= 16.0 + 1e-9);
             if (!v.routes[k].empty())
             {
                 ++used;
@@ -524,8 +525,8 @@ int main()
                 for (size_t i = 1; i + 1 < v.routes[k].size(); ++i) seen[v.routes[k][i]]++;
             }
         }
-        CHECK(used <= 4 && closeTo(loadSum, 14.0));
-        for (int c = 2; c <= 15; ++c) CHECK(seen[c] == 1);
+        CHECK(used <= 4 && closeTo(loadSum, 16.0));
+        for (int c = 2; c <= 17; ++c) CHECK(seen[c] == 1);
     }
 
     cout << "logistics checks: " << checks << ", failures: " << failures << endl;
