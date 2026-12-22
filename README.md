@@ -42,7 +42,7 @@ src/
   sahni/                 # 教材官方头文件27个（GCC兼容/官方bug最小修补；graph.h新增判环）
 tests/
   test_arrayWGraph.cpp   # 59项：接口、迭代器、异常、拷贝、空图connected、继承算法
-  test_lazy.cpp          # 60项：懒重建、纯改权零重建、失效保护、eager、Adaptive自动切换、迭代器跨析构/赋值存活
+  test_lazy.cpp          # 64项：懒重建、纯改权零重建、失效保护、eager、Adaptive自动切换、迭代器跨析构/赋值存活
   test_cycle.cpp         # 16项：规定cycle()的边界/树/环/非连通图
   test_cycle_iter.cpp    # 310项：cycle()/cycleIterative()/cycleRecursive()随机对拍并查集、n=100000长链
   test_logistics.cpp     # 195项：TSP对拍/多起点局部最优；精确CVRP独立暴力oracle、m=14规模护卫；多起点节约法/局部最优/状态/下界/n=31回归
@@ -55,7 +55,7 @@ docs/                    # 旧版草稿、历史基准CSV、更新后的app_resu
 build/                   # 编译产物（.gitignore忽略）
 ```
 
-自动测试合计：**640项全部通过**（59 + 60 + 16 + 310 + 195）。`docs/`中的Markdown草稿、报告初稿与之前生成的Word手册尚未按本优化版本重写。
+自动测试合计：**644项全部通过**（59 + 64 + 16 + 310 + 195）。`docs/`中的Markdown草稿、报告初稿与之前生成的Word手册尚未按本优化版本重写。
 
 ## 编译与运行（MSYS2 UCRT64 g++ 15.2实测，全部零警告）
 
@@ -81,7 +81,7 @@ for t in arrayWGraph lazy cycle cycle_iter logistics; do ./build/test_$t.exe; do
 
 ```text
 checks: 59, failures: 0
-lazy checks: 60, failures: 0
+lazy checks: 64, failures: 0
 cycle checks: 16, failures: 0
 cycle extended checks: 310, failures: 0
 logistics checks: 195, failures: 0
@@ -95,7 +95,7 @@ logistics checks: 195, failures: 0
 - `insertEdge(v1,v2,w)`：便捷零堆分配重载。
 - `eraseEdge(i,j)`：不存在/非法静默返回；存在则末尾边填补、更新哈希索引并失效旧迭代器。
 - `existsEdge/degree/iterator/output`：读前`ensureBuilt()`，Lazy下首次读触发一次O(n+e)重建；哈希判边重建后平均O(1)。
-- `buildFromEdges(cnt,u,v,w)`：一次批量写边表，哈希查重平均O(cnt)，最后只失效/重建一次；`clear()`清空。
+- `buildFromEdges(cnt,u,v,w)`：一次批量写边表，哈希查重平均O(cnt)，最后只失效/重建一次；采用新State构建后swap提交，批量失败时原图与旧迭代器快照不受影响（强异常安全）；`clear()`清空。
 - `myIterator`：调用方仍按官方约定`delete`；拓扑修改令同一State旧迭代器抛`std::exception`派生`logic_error`；图析构或赋值后旧迭代器持有旧State，可安全读完旧快照。
 - 理论内存：`adjacencyMemoryBytes(n,e)=2e·sizeof(Arc)+(n+2)·2·sizeof(int)`，`Arc`为两个int；`edgeListMemoryBytes(e)=e·sizeof(UndirectedEdge)`。不含哈希桶、分配器和对齐额外开销。
 - 残余复杂度：交替拓扑写/读在Lazy/Eager下每次约O(n+e)重建（实测两者吞吐同量级，Adaptive只自动选Eager稳定延迟）；`unordered_map`最坏理论O(e)但平均O(1)；重复调用`eraseEdge`不存在边查哈希平均O(1)。深度范围：本表是简单无向图，自环非法、重复边改权。
@@ -135,7 +135,7 @@ logistics checks: 195, failures: 0
 
 | 项 | 状态 |
 |---|---|
-| 图结构、哈希索引、紧凑Arc、shared State、自适应策略 | ✅ 代码+测试59/60项 |
+| 图结构、哈希索引、紧凑Arc、shared State、自适应策略 | ✅ 代码+测试59/64项 |
 | 判环迭代化、递归对照、深链/随机对拍 | ✅ 代码+测试16/310项 |
 | TSP精确/多起点NN+2opt+Or-opt、parent压缩 | ✅ 测试含局部最优与对拍 |
 | CVRP精确集划分DP/MST+度数下界/暴力oracle/规模护卫 | ✅ 测试通过 |

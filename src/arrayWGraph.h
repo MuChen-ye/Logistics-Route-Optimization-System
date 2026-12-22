@@ -82,14 +82,22 @@ protected:
         unordered_map<unsigned long long, int> edgePos;
 
         State(int vertices, RebuildPolicy p)
-            : n(vertices), e(0), edgeCap(4), arcCap(4), dirty(false),
-              rebuildCount(0), policy(p), lastRebuildWasRead(false),
-              alternatingStrikes(0), version(0)
+            : n(vertices), e(0), edges(NULL), edgeCap(4), arcs(NULL), arcCap(4),
+              start(NULL), count(NULL), dirty(false), rebuildCount(0), policy(p),
+              lastRebuildWasRead(false), alternatingStrikes(0), version(0)
         {
-            edges = new UndirectedEdge[edgeCap];
-            arcs = new Arc[arcCap];
-            start = new int[n + 2];
-            count = new int[n + 2];
+            try
+            {
+                edges = new UndirectedEdge[edgeCap];
+                arcs = new Arc[arcCap];
+                start = new int[n + 2];
+                count = new int[n + 2];
+            }
+            catch (...)
+            {
+                delete[] edges; delete[] arcs; delete[] start; delete[] count;
+                throw;                   // constructor failed: no destructor will run
+            }
             for (int i = 0; i <= n + 1; ++i) { start[i] = 0; count[i] = 0; }
             edgePos.reserve(16);
         }
@@ -166,8 +174,9 @@ protected:
         {
             int newCap = st.arcCap * 2;
             while (newCap < need) newCap *= 2;
+            Arc* grown = new Arc[newCap];     // allocate first: bad_alloc leaves old cache intact
             delete[] st.arcs;
-            st.arcs = new Arc[newCap];
+            st.arcs = grown;
             st.arcCap = newCap;
         }
         st.start[0] = 0;
@@ -464,31 +473,39 @@ public:
 
     void buildFromEdges(int cnt, const int* u, const int* v, const T* w)
     {// Bulk replace edges. Average O(cnt) thanks to hash duplicate lookup.
+     // Strong exception safety: build into a fresh temporary State and commit
+     // by swap only after the whole batch succeeded.  Live iterators retain
+     // the old State as a safe immutable snapshot.
         if (cnt < 0) throw illegalParameterValue("negative edge count");
-        s->e = 0;
-        s->edgePos.clear();
-        s->edgePos.reserve(cnt * 2 + 8);
+        arrayWGraph<T> tmp(s->n, s->policy);
+        tmp.s->rebuildCount = s->rebuildCount;
+        tmp.s->edgePos.reserve(cnt * 2 + 8);
         for (int i = 0; i < cnt; ++i)
         {
             checkAllowedEdge(u[i], v[i]);
             int a = u[i] < v[i] ? u[i] : v[i];
             int b = u[i] < v[i] ? v[i] : u[i];
-            int idx = findEdge(a, b);
+            int idx = -1;
+            unordered_map<unsigned long long, int>::const_iterator it =
+                tmp.s->edgePos.find(edgeKey(a, b));
+            if (it != tmp.s->edgePos.end()) idx = it->second;
             if (idx >= 0)
             {
-                s->edges[idx].weight = w[i];
+                tmp.s->edges[idx].weight = w[i];
             }
             else
             {
-                growEdges(*s);
-                int ni = s->e++;
-                s->edges[ni].u = a;
-                s->edges[ni].v = b;
-                s->edges[ni].weight = w[i];
-                s->edgePos[edgeKey(a, b)] = ni;
+                growEdges(*tmp.s);
+                int ni = tmp.s->e;
+                tmp.s->edges[ni].u = a;
+                tmp.s->edges[ni].v = b;
+                tmp.s->edges[ni].weight = w[i];
+                tmp.s->edgePos[edgeKey(a, b)] = ni;
+                ++tmp.s->e;
             }
         }
-        invalidateStructure();
+        tmp.invalidateStructure();
+        s.swap(tmp.s);
     }
 };
 

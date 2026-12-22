@@ -171,6 +171,29 @@ int main()
         CHECK(!src.existsEdge(1, 2) && src.existsEdge(1, 3));
     }
 
+    // ---------- failed bulk build is strongly exception-safe ----------
+    {
+        arrayWGraph<int> safe(4);
+        safe.insertEdge(1, 2, 5);
+        vertexIterator<int>* beforeIt = safe.iterator(1);
+        int badU[3] = {1, 2, 3};
+        int badV[3] = {2, 3, 3};              // third "edge" is a self-loop -> throws
+        int badW[3] = {7, 8, 9};
+        bool threw = false;
+        try { safe.buildFromEdges(3, badU, badV, badW); }
+        catch (illegalParameterValue&) { threw = true; }
+        CHECK(threw);
+        CHECK(safe.numberOfEdges() == 1 && safe.existsEdge(1, 2) && !safe.existsEdge(2, 3));
+        int wt = 0;
+        int to = beforeIt->next(wt);
+        delete beforeIt;
+        CHECK(to == 2 && wt == 5);             // old iterator kept the untouched old State
+        vertexIterator<int>* afterIt = safe.iterator(1);
+        int afterW = 0; int afterTo = afterIt->next(afterW);
+        delete afterIt;
+        CHECK(afterTo == 2 && afterW == 5);    // committed graph still has original weight
+    }
+
     // flush(): explicit rebuild, then no redundant rebuild
     int before = g.rebuildsDone();
     g.insertEdge(2, 4, 5.0);
